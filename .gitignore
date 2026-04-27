@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+
+# Next.js build output
+client/.next/
+client/out/
+
+# Environment files — never commit these
+.env
+.env.local
+.env.production
+server/.env
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Zip files
+*.zip
+*.tar.gz
+
+# Editor
+.vscode/
+.idea/
+
+# Design skill (not needed on server)
+../ui-ux-pro-max-skill/
