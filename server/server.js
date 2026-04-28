@@ -48,7 +48,13 @@ const engine   = new ProbabilityEngine();
 const aggregator = new ScoreAggregator();
 let   THRESHOLD  = parseFloat(process.env.SIGNAL_THRESHOLD || '95');
 
-SYMBOLS.forEach(s => { buffers[s] = new TickBuffer(500); });
+// Track per-symbol match state for trend + signal age
+const matchState = {};
+
+SYMBOLS.forEach(s => {
+  buffers[s] = new TickBuffer(500);
+  matchState[s] = { confidence: 0, predictedDigit: -1, signalAge: 0 };
+});
 
 function getLastDigit(price) {
   const str = price.toString();
@@ -109,7 +115,20 @@ function connectDeriv() {
     // Matches/Differs analysis — emitted on every tick for live UI
     const matchResult = matchesEngine.analyze(buffers[symbol].ticks);
     if (matchResult) {
-      io.emit('match-update', { symbol, ...matchResult });
+      const prev = matchState[symbol];
+      const trend =
+        matchResult.confidence > prev.confidence + 2 ? 'rising'  :
+        matchResult.confidence < prev.confidence - 2 ? 'falling' : 'stable';
+      const signalAge =
+        prev.predictedDigit === matchResult.predictedDigit ? prev.signalAge + 1 : 1;
+
+      matchState[symbol] = {
+        confidence:     matchResult.confidence,
+        predictedDigit: matchResult.predictedDigit,
+        signalAge,
+      };
+
+      io.emit('match-update', { symbol, ...matchResult, trend, signalAge });
     }
   });
 
