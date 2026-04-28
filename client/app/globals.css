@@ -57,6 +57,12 @@ body {
 }
 .fade-in { animation: fade-in 0.2s ease-out; }
 
+@keyframes match-glow {
+  0%,100% { opacity: 1; }
+  50%     { opacity: 0.65; }
+}
+.match-digit-pulse { animation: match-glow 1.8s ease-in-out infinite; }
+
 ::-webkit-scrollbar       { width: 4px; }
 ::-webkit-scrollbar-track { background: var(--bg); }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }

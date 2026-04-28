@@ -7,6 +7,7 @@ const mongoose = require('mongoose');
 const WebSocket = require('ws');
 
 const { TickBuffer, ProbabilityEngine, ScoreAggregator } = require('./utils/analysisEngine');
+const matchesEngine = require('./utils/matchesEngine');
 const Signal = require('./models/Signal');
 const { authenticate } = require('./middleware/auth');
 
@@ -103,6 +104,12 @@ function connectDeriv() {
       };
       io.emit('signal', signalData);
       Signal.create(signalData).catch(err => console.error('[DB] Signal save error:', err));
+    }
+
+    // Matches/Differs analysis — emitted on every tick for live UI
+    const matchResult = matchesEngine.analyze(buffers[symbol].ticks);
+    if (matchResult) {
+      io.emit('match-update', { symbol, ...matchResult });
     }
   });
 

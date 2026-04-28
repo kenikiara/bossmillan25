@@ -4,10 +4,10 @@ import LiveFeed from "@/components/LiveFeed";
 import SignalPanel from "@/components/SignalPanel";
 import FrequencyChart from "@/components/FrequencyChart";
 import TransitionHeatmap from "@/components/TransitionHeatmap";
+import MatchesPanel from "@/components/MatchesPanel";
 
 const SYMBOLS = ["R_10", "R_25", "R_50", "R_75", "R_100"];
 
-// Toggle this based on real auth later
 const IS_PRO = false;
 
 export default function Dashboard() {
@@ -43,7 +43,7 @@ export default function Dashboard() {
           </p>
         </div>
 
-        {/* Symbol selector */}
+        {/* Symbol selector for charts */}
         <div style={{ display: "flex", gap: "6px" }}>
           {SYMBOLS.map(s => (
             <button
@@ -66,7 +66,6 @@ export default function Dashboard() {
           ))}
         </div>
 
-        {/* Pro badge */}
         <div
           style={{
             padding: "4px 12px",
@@ -81,20 +80,19 @@ export default function Dashboard() {
         </div>
       </header>
 
-      {/* Main grid */}
+      {/* Main 3-column grid */}
       <main
         style={{
           flex: 1,
           display: "grid",
-          gridTemplateColumns: "1fr 280px",
-          gridTemplateRows: "auto auto 1fr",
+          gridTemplateColumns: "1fr 330px 260px",
           gap: "12px",
           padding: "12px 16px 16px",
+          alignItems: "start",
         }}
       >
-        {/* Left column */}
+        {/* Left column: charts */}
         <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          {/* Top row: frequency + live feed */}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
             <div style={{ height: "220px" }}>
               <FrequencyChart symbol={symbol} />
@@ -103,12 +101,13 @@ export default function Dashboard() {
               <LiveFeed symbol={symbol} />
             </div>
           </div>
-
-          {/* Heatmap */}
           <TransitionHeatmap symbol={symbol} />
         </div>
 
-        {/* Right column: signal panel */}
+        {/* Middle column: Matches panel (main focus) */}
+        <MatchesPanel />
+
+        {/* Right column: general signal panel */}
         <div style={{ display: "flex", flexDirection: "column", gap: "12px", minHeight: 0 }}>
           <SignalPanel isPro={IS_PRO} />
         </div>
