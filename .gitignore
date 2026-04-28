@@ -1,8 +1,8 @@
 # Dependencies
 node_modules/
 
-# Next.js build output
-client/.next/
+# Next.js dev cache only (keep build output for deployment)
+client/.next/cache/
 client/out/
 
 # Environment files — never commit these

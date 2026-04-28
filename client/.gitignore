@@ -13,8 +13,8 @@
 # testing
 /coverage
 
-# next.js
-/.next/
+# next.js (keep build for deployment, only ignore cache)
+/.next/cache/
 /out/
 
 # production
