@@ -7,14 +7,26 @@ server/node_modules/
 client/.next/
 client/tsconfig.tsbuildinfo
 
-# Environment variables
+# Environment variables — NEVER commit
 .env
 .env.local
 .env.*.local
+server/.env
+client/.env
+client/.env.local
+
+# Runtime data — user-specific, may contain OAuth tokens, trader tokens,
+# backtest dumps, archived ticks. The .env.example is committed instead.
+server/data/
 
 # Logs
 *.log
 npm-debug.log*
+
+# IDE
+.vscode/
+.idea/
+*.swp
 
 # OS
 .DS_Store
