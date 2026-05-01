@@ -80,6 +80,7 @@ export interface ScannerFilters {
 }
 
 export interface BotConfig {
+  mode: 'manual' | 'planA' | 'planB';
   stake: number;
   maxRuns: number;
   stopLoss: number;
@@ -110,10 +111,15 @@ export interface BotSession {
   pnl: number;
   consecutiveLosses: number;
   winRate: number;
+  startingBankroll?: number;
+  dailyLoss?: number;
+  cooldownUntil?: number;
+  activeTrades?: number;
 }
 
 export interface BotStatus {
   running: boolean;
+  mode: 'manual' | 'planA' | 'planB';
   config: BotConfig;
   session: BotSession;
 }
@@ -122,6 +128,7 @@ export interface BotEvent {
   type: 'trade_placed' | 'trade_result' | 'stopped' | 'error' | 'status';
   trade?: BotTrade;
   session: BotSession;
+  mode?: 'manual' | 'planA' | 'planB';
   running?: boolean;
   reason?: string;
   error?: string;
@@ -138,6 +145,65 @@ export interface TradeRecord {
   profit: number;
   timestamp: number;
   source: 'bot' | 'manual';
+}
+
+export interface MultiplierSignal {
+  id: string;
+  product: 'MULTIPLIER';
+  strategy: 'MULTUP' | 'MULTDOWN';
+  contractType: 'MULTUP' | 'MULTDOWN';
+  symbol: string;
+  confidence: number;
+  score: number;
+  suggestedMultiplier: number;
+  entryPrice: number;
+  stopLossPrice: number;
+  takeProfitPrice: number;
+  stopLossDelta: number;
+  takeProfitDelta: number;
+  atr: number;
+  expectedPayout: number;
+  timestamp: number;
+  calibratedWinRate?: number;
+  breakdown: Record<string, BreakdownItem>;
+}
+
+export interface MultiplierContractUpdate {
+  contractId: string | number;
+  currentSpot?: number;
+  bidPrice?: number;
+  profit?: number;
+  isSold?: boolean | number;
+}
+
+export interface AccumulatorSignal {
+  id: string;
+  product: 'ACCUMULATOR';
+  strategy: 'ACCU';
+  contractType: 'ACCU';
+  symbol: string;
+  confidence: number;
+  score: number;
+  suggestedGrowthRate: number;     // e.g. 0.01, 0.02 ... 0.05
+  takeProfitFraction: number;       // target profit as fraction of stake
+  ticksToTarget: number;            // ticks to compound to TP at this growth rate
+  entryPrice: number;
+  atr: number;
+  atrRatio: number;
+  expectedPayout: number;           // = takeProfitFraction
+  timestamp: number;
+  calibratedWinRate?: number;
+  breakdown: Record<string, BreakdownItem>;
+}
+
+export interface AccumulatorContractUpdate {
+  contractId: string | number;
+  currentSpot?: number;
+  highBarrier?: number;
+  lowBarrier?: number;
+  tickCount?: number;
+  profit?: number;
+  isSold?: boolean | number;
 }
 
 export interface ManualTradeResult {

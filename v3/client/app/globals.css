@@ -36,6 +36,20 @@ html, body {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border-2); border-radius: 2px; }
 
+.tab-bar-no-scrollbar::-webkit-scrollbar { display: none; }
+.tab-bar-no-scrollbar { -ms-overflow-style: none; }
+
+/* Mobile-specific tweaks */
+@media (max-width: 767px) {
+  /* Tighter horizontal padding inside cards / glass containers */
+  .glass { padding: 14px !important; }
+}
+
+/* Cap touch target sizes so the existing buttons don't feel cramped on phones */
+@media (hover: none) and (pointer: coarse) {
+  button, a { min-height: 32px; }
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);

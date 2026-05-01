@@ -1,8 +1,22 @@
-function extractLastDigit(quote) {
-  const str = quote.toString();
-  const cleaned = str.replace('.', '');
+// Pip precision is sourced from the contract catalog (which loads from Deriv's
+// active_symbols call). Falls back to a static table for offline use.
+const { getPipSize } = require('./contractCatalog');
+
+function extractLastDigit(quote, symbol) {
+  const pip = getPipSize(symbol);
+  const fixed = Number(quote).toFixed(pip); // e.g. "100.100"
+  const cleaned = fixed.replace('.', '');   // "100100"
   return parseInt(cleaned[cleaned.length - 1], 10);
 }
+
+// Chi-squared statistic vs uniform distribution over 10 digits.
+// df=9, critical value at p<0.05 = 16.92
+function chiSquaredVsUniform(digitCounts, sampleSize) {
+  const expected = sampleSize / 10;
+  return digitCounts.reduce((sum, c) => sum + Math.pow(c - expected, 2) / expected, 0);
+}
+
+const CHI_SQ_THRESHOLD = 16.92; // p < 0.05, df = 9
 
 class TickBuffer {
   constructor(maxSize = 1000) {
@@ -26,14 +40,23 @@ class AnalysisEngine {
 
   processTick(symbol, rawTick) {
     if (!this.buffers[symbol]) this.buffers[symbol] = new TickBuffer(1000);
-    const digit = extractLastDigit(rawTick.quote);
+    const digit = extractLastDigit(rawTick.quote, symbol);
     this.buffers[symbol].push({ ...rawTick, digit });
 
     const outcomes = this._resolveOutcomes(symbol, digit, this.buffers[symbol].size);
     const signals  = this._stableSignals(symbol);
-    const lhf      = this._lowHangingFruit(symbol); // returns array
+    const lhf      = this._lowHangingFruit(symbol);
 
     return { signals, outcomes, lhf };
+  }
+
+  // Returns true if the recent digit window passes the chi-squared gate.
+  _chiSquaredGate(digits) {
+    if (digits.length < 100) return false; // not enough data
+    const window = digits.slice(-500);
+    const counts = Array(10).fill(0);
+    window.forEach(d => counts[d]++);
+    return chiSquaredVsUniform(counts, window.length) >= CHI_SQ_THRESHOLD;
   }
 
   // ── Signal generation ────────────────────────────────────────────────────────
@@ -43,6 +66,10 @@ class AnalysisEngine {
     if (!buffer || buffer.size < 30) return [];
 
     const digits = buffer.digits;
+
+    // Gate all signals: distribution must be statistically non-uniform.
+    if (!this._chiSquaredGate(digits)) return [];
+
     const raw = [];
 
     // Best Matches
@@ -98,7 +125,7 @@ class AnalysisEngine {
       if (streak < 8) continue;
 
       const freq100 = digits.slice(-100).filter(x => x === d).length;
-      const freqBonus = freq100 < 7 ? 0.08 : 0; // below average in last 100 → extra bonus
+      const freqBonus = freq100 < 7 ? 0.08 : 0;
       const score = Math.min(streak / 22 + freqBonus, 1.0);
 
       candidates.push({
@@ -108,7 +135,7 @@ class AnalysisEngine {
         digit: d,
         score,
         title: streak >= 16
-          ? `🔥 Digit ${d} urgently overdue`
+          ? `Digit ${d} urgently overdue`
           : `Digit ${d} is overdue`,
         simpleReason: `Digit ${d} has not appeared in the last ${streak} ticks. Statistically, any digit should appear every ~10 ticks.${freq100 < 7 ? ` It's also below average frequency (${freq100}/100 ticks).` : ''}`,
         statsLine: `Last seen: ${streak} ticks ago • ${freq100}x in last 100 ticks`,
@@ -131,7 +158,7 @@ class AnalysisEngine {
     const last20 = digits.slice(-20);
     for (let d = 0; d <= 9; d++) {
       const count = last20.filter(x => x === d).length;
-      if (count < 5) continue; // expected ~2, ≥5 is notably hot
+      if (count < 5) continue;
 
       const pct = Math.round(count / 20 * 100);
       const score = Math.min((count - 2) / 6, 1.0);
@@ -168,7 +195,6 @@ class AnalysisEngine {
     const overRate100 = last100.length ? last100.filter(d => d > 4).length / last100.length : 0.5;
     const overRate10  = last10.length  ? last10.filter(d => d > 4).length / last10.length   : 0.5;
 
-    // OVER candidates
     if (overRate50 > 0.60) {
       const score = Math.min((overRate50 - 0.5) * 3.5, 1.0);
       const pct50  = Math.round(overRate50  * 100);
@@ -181,9 +207,9 @@ class AnalysisEngine {
         strategy: 'OVER',
         barrier: 4,
         score: momentum ? Math.min(score + 0.1, 1) : score,
-        title: overRate50 > 0.68 ? '🔥 Strong OVER trend' : 'OVER bias detected',
+        title: overRate50 > 0.68 ? 'Strong OVER trend' : 'OVER bias detected',
         simpleReason: `${pct50}% of the last 50 ticks ended above 4 (digits 5-9).${momentum ? ` Last 10 ticks: ${Math.round(overRate10*100)}% over — momentum is strong!` : ''}`,
-        statsLine: `Last 50 ticks: ${pct50}% over • Last 100 ticks: ${pct100}% over${momentum ? ' • 🔥 Momentum' : ''}`,
+        statsLine: `Last 50 ticks: ${pct50}% over • Last 100 ticks: ${pct100}% over${momentum ? ' • Momentum' : ''}`,
         steps: [
           `Open Deriv.com → Trader`,
           `Select instrument: ${_friendlyName(symbol)}`,
@@ -199,7 +225,6 @@ class AnalysisEngine {
       });
     }
 
-    // UNDER candidates
     if (overRate50 < 0.40) {
       const underRate50  = 1 - overRate50;
       const underRate100 = 1 - overRate100;
@@ -212,9 +237,9 @@ class AnalysisEngine {
         strategy: 'UNDER',
         barrier: 4,
         score: momentum ? Math.min(score + 0.1, 1) : score,
-        title: overRate50 < 0.32 ? '🔥 Strong UNDER trend' : 'UNDER bias detected',
+        title: overRate50 < 0.32 ? 'Strong UNDER trend' : 'UNDER bias detected',
         simpleReason: `${Math.round(underRate50 * 100)}% of the last 50 ticks ended below 5 (digits 0-4).${momentum ? ` Last 10 ticks: ${Math.round((1-overRate10)*100)}% under — momentum confirmed!` : ''}`,
-        statsLine: `Last 50 ticks: ${Math.round(underRate50*100)}% under • Last 100 ticks: ${Math.round(underRate100*100)}% under${momentum ? ' • 🔥 Momentum' : ''}`,
+        statsLine: `Last 50 ticks: ${Math.round(underRate50*100)}% under • Last 100 ticks: ${Math.round(underRate100*100)}% under${momentum ? ' • Momentum' : ''}`,
         steps: [
           `Open Deriv.com → Trader`,
           `Select instrument: ${_friendlyName(symbol)}`,
@@ -230,7 +255,6 @@ class AnalysisEngine {
       });
     }
 
-    // Return top 3 by score, each with a unique strategy type per slot
     return candidates
       .sort((a, b) => b.score - a.score)
       .slice(0, 3);
@@ -415,4 +439,4 @@ function _friendlyName(symbol) {
   return map[symbol] || symbol;
 }
 
-module.exports = { AnalysisEngine, extractLastDigit };
+module.exports = { AnalysisEngine, extractLastDigit, chiSquaredVsUniform };

@@ -108,6 +108,163 @@ class DerivClient {
     });
   }
 
+  // Fetch historical candles or ticks. Use style='candles' + granularity for OHLC.
+  ticksHistory({ symbol, style = 'ticks', granularity = 60, count = 1000, end = 'latest' }) {
+    return new Promise((resolve, reject) => {
+      const reqId = this._send({
+        ticks_history: symbol,
+        style, granularity, count, end,
+      });
+      this.pendingRequests.set(reqId, { resolve, reject });
+    });
+  }
+
+  // Subscribe to streaming candles for a symbol. Each new candle (or update to
+  // the live one) is delivered via `callback({ symbol, granularity, candle })`.
+  // Internally uses ticks_history with subscribe=1 + style=candles.
+  subscribeCandles(symbol, granularity, callback) {
+    const key = `${symbol}_${granularity}`;
+    this._candleSubscriptions = this._candleSubscriptions || new Map();
+    this._candleSubscriptions.set(key, { symbol, granularity, callback, subscriptionId: null });
+    this._send({
+      ticks_history: symbol,
+      style: 'candles',
+      granularity,
+      count: 1,
+      end: 'latest',
+      subscribe: 1,
+    });
+  }
+
+  unsubscribeCandles(symbol, granularity) {
+    const key = `${symbol}_${granularity}`;
+    const sub = this._candleSubscriptions?.get(key);
+    if (sub && sub.subscriptionId) this._send({ forget: sub.subscriptionId });
+    this._candleSubscriptions?.delete(key);
+  }
+
+  // Place a multiplier trade (MULTUP / MULTDOWN). Stake is the deposit; loss is
+  // bounded by stake (auto-stop-out). Optional limit_order sets SL/TP.
+  placeMultiplier({ symbol, direction, stake, multiplier, currency = 'USD', stopLoss, takeProfit }) {
+    const contractType = direction === 'UP' ? 'MULTUP' : 'MULTDOWN';
+    const limit_order = {};
+    if (stopLoss != null)   limit_order.stop_loss   = Number(stopLoss);
+    if (takeProfit != null) limit_order.take_profit = Number(takeProfit);
+
+    const params = {
+      amount: stake,
+      basis: 'stake',
+      contract_type: contractType,
+      currency,
+      symbol,
+      multiplier,
+    };
+    if (Object.keys(limit_order).length > 0) params.limit_order = limit_order;
+
+    return new Promise((resolve, reject) => {
+      const reqId = this._send({ buy: '1', price: stake, parameters: params });
+      this.pendingRequests.set(reqId, { resolve, reject });
+    });
+  }
+
+  // Place an accumulator (ACCU) trade. Stake compounds by growth_rate per tick
+  // while spot stays inside the dynamic barrier band; full stake loss on knock-out.
+  // takeProfit (USD amount) is optional — without it, position runs until knock-out.
+  placeAccumulator({ symbol, stake, growthRate, currency = 'USD', takeProfit }) {
+    const limit_order = {};
+    if (takeProfit != null) limit_order.take_profit = Number(takeProfit);
+
+    const params = {
+      amount: stake,
+      basis: 'stake',
+      contract_type: 'ACCU',
+      currency,
+      symbol,
+      growth_rate: Number(growthRate),
+    };
+    if (Object.keys(limit_order).length > 0) params.limit_order = limit_order;
+
+    return new Promise((resolve, reject) => {
+      const reqId = this._send({ buy: '1', price: stake, parameters: params });
+      this.pendingRequests.set(reqId, { resolve, reject });
+    });
+  }
+
+  // Modify limit_order (SL/TP) on an open multiplier contract.
+  // Per Deriv's API, `limit_order.stop_loss` and `limit_order.take_profit` are
+  // *USD amounts* in account currency (loss / profit thresholds), NOT price
+  // levels. Callers convert from price levels via priceToLossAmount() in
+  // utils/multiplierMath.js.
+  updateMultiplier({ contractId, stopLossUsd, takeProfitUsd }) {
+    const limit_order = {};
+    if (stopLossUsd  != null) limit_order.stop_loss   = Number(stopLossUsd);
+    if (takeProfitUsd != null) limit_order.take_profit = Number(takeProfitUsd);
+    return new Promise((resolve, reject) => {
+      const reqId = this._send({ contract_update: 1, contract_id: contractId, limit_order });
+      this.pendingRequests.set(reqId, { resolve, reject });
+    });
+  }
+
+  // ── Copy trading ────────────────────────────────────────────────────────
+  // List all traders currently being copied + copiers copying us.
+  copytradingList() {
+    return new Promise((resolve, reject) => {
+      const reqId = this._send({ copytrading_list: 1 });
+      this.pendingRequests.set(reqId, { resolve, reject });
+    });
+  }
+
+  // Fetch performance statistics for a trader by their (read-only) API token.
+  // Returns: avg_profit, avg_loss, copiers, total_trades, performance_probability,
+  //          monthly_profitable_trades, yearly_profitable_trades, etc.
+  copytradingStatistics(traderToken) {
+    return new Promise((resolve, reject) => {
+      const reqId = this._send({ copytrading_statistics: 1, trader_token: traderToken });
+      this.pendingRequests.set(reqId, { resolve, reject });
+    });
+  }
+
+  // Begin copying a trader. Filters constrain WHICH of their trades get mirrored:
+  //   assets:       array of symbol codes (e.g. ['R_10', 'R_75']) — empty = all
+  //   trade_types:  array (e.g. ['DIGITMATCH', 'CALL']) — empty = all
+  //   min_trade_stake / max_trade_stake: per-trade stake bounds in account currency
+  copyStart(traderToken, filters = {}) {
+    const payload = { copy_start: traderToken };
+    if (Array.isArray(filters.assets)      && filters.assets.length > 0)     payload.assets = filters.assets;
+    if (Array.isArray(filters.trade_types) && filters.trade_types.length > 0) payload.trade_types = filters.trade_types;
+    if (filters.min_trade_stake != null) payload.min_trade_stake = Number(filters.min_trade_stake);
+    if (filters.max_trade_stake != null) payload.max_trade_stake = Number(filters.max_trade_stake);
+    return new Promise((resolve, reject) => {
+      const reqId = this._send(payload);
+      this.pendingRequests.set(reqId, { resolve, reject });
+    });
+  }
+
+  copyStop(traderToken) {
+    return new Promise((resolve, reject) => {
+      const reqId = this._send({ copy_stop: traderToken });
+      this.pendingRequests.set(reqId, { resolve, reject });
+    });
+  }
+
+  // List all active tradable symbols (with pip sizes, market grouping, etc.)
+  activeSymbols(productType = 'basic') {
+    return new Promise((resolve, reject) => {
+      const reqId = this._send({ active_symbols: productType, product_type: 'basic' });
+      this.pendingRequests.set(reqId, { resolve, reject });
+    });
+  }
+
+  // List available contract types and parameters for a single symbol.
+  // Response contains: available[] with contract_type, min/max duration,
+  // barriers, multipliers, growth_rates, etc.
+  contractsFor(symbol, currency = 'USD') {
+    return new Promise((resolve, reject) => {
+      const reqId = this._send({ contracts_for: symbol, currency });
+      this.pendingRequests.set(reqId, { resolve, reject });
+    });
+  }
+
   // Subscribe to an open contract for settlement updates
   subscribeContract(contractId, callback) {
     this._contractCallbacks.set(String(contractId), callback);
@@ -161,6 +318,23 @@ class DerivClient {
       if (sub) {
         if (msg.subscription) sub.subscriptionId = msg.subscription.id;
         sub.callback({ symbol, quote, epoch });
+      }
+    }
+
+    if (msg.msg_type === 'ohlc' && msg.ohlc) {
+      const { symbol, granularity, open_time, open, high, low, close } = msg.ohlc;
+      const key = `${symbol}_${granularity}`;
+      const sub = this._candleSubscriptions?.get(key);
+      if (sub) {
+        if (msg.subscription) sub.subscriptionId = msg.subscription.id;
+        sub.callback({
+          symbol, granularity,
+          candle: {
+            epoch: Number(open_time),
+            open: Number(open), high: Number(high),
+            low: Number(low), close: Number(close),
+          },
+        });
       }
     }
 

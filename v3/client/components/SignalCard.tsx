@@ -40,6 +40,8 @@ export default function SignalCard({ signal }: { signal: Signal }) {
 
   const age = Math.round((Date.now() - signal.timestamp) / 1000);
   const stale = age > 30;
+  // calibratedWinRate is optionally injected by the server once calibration data exists
+  const calibrated = (signal as Signal & { calibratedWinRate?: number }).calibratedWinRate;
 
   return (
     <>
@@ -79,15 +81,24 @@ export default function SignalCard({ signal }: { signal: Signal }) {
               </p>
             </div>
 
-            {/* Confidence circle */}
+            {/* Confidence / calibrated win rate */}
             <div style={{ textAlign: 'right' }}>
               <div style={{
                 fontSize: 28, fontWeight: 800, fontFamily: 'monospace',
                 color: conf.color, lineHeight: 1,
               }}>
-                {pct}%
+                {calibrated !== undefined
+                  ? `${Math.round(calibrated * 100)}%`
+                  : `${pct}%`}
               </div>
-              <div style={{ fontSize: 10, color: conf.color, opacity: 0.7, marginTop: 1 }}>{conf.label}</div>
+              <div style={{ fontSize: 10, color: conf.color, opacity: 0.7, marginTop: 1 }}>
+                {calibrated !== undefined ? 'Calibrated' : conf.label}
+              </div>
+              {calibrated === undefined && (
+                <div style={{ fontSize: 9, color: 'var(--text-muted)', opacity: 0.5, marginTop: 1 }}>
+                  raw · uncalibrated
+                </div>
+              )}
             </div>
           </div>
 

@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { ScannerProvider } from '@/lib/scannerContext';
+import CommandPalette from '@/components/CommandPalette';
+import SignalAlertsRunner from '@/components/SignalAlertsRunner';
 
 export const metadata: Metadata = {
   title: 'BossMillan25 — Deriv Signal Scanner',
@@ -13,6 +15,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body style={{ height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <ScannerProvider>
           {children}
+          <CommandPalette />
+          <SignalAlertsRunner />
         </ScannerProvider>
       </body>
     </html>

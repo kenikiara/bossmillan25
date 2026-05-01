@@ -4,10 +4,14 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "archive": "node utils/archive.js",
+    "archive:status": "node utils/archiveStatus.js",
+    "backtest": "node utils/backtester.js",
+    "backtest:multiplier": "node utils/backtester.js",
+    "register-app": "node scripts/register-app.js"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.91.1",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",

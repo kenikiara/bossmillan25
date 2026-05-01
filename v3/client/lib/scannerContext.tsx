@@ -2,16 +2,19 @@
 
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { socket } from './socket';
+import { readPrefs, usePreferences } from './preferences';
 import type {
   Signal, LHFSignal, DerivAccount, TickEvent, ScannerFilters,
   BotConfig, BotStatus, BotEvent, TradeRecord, ManualTradeResult,
+  MultiplierSignal, MultiplierContractUpdate,
+  AccumulatorSignal, AccumulatorContractUpdate,
 } from './types';
 
 const SERVER = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3001';
 const SIGNAL_LOCK_MS = 15_000;
 const MAX_TRADE_HISTORY = 200;
 
-interface ScannerCtx {
+export interface ScannerContextValue {
   serverConnected: boolean;
   derivConnected: boolean;
   account: DerivAccount | null;
@@ -32,9 +35,16 @@ interface ScannerCtx {
   stopBot: () => Promise<void>;
   tradeHistory: TradeRecord[];
   manualTrade: (params: { symbol: string; strategy: string; digit?: number; barrier?: number; stake: number; duration?: number }) => Promise<{ ok: boolean; contractId?: string; error?: string }>;
+  multiplierSignals: Map<string, MultiplierSignal>;
+  multiplierContracts: Map<string, MultiplierContractUpdate & { signal?: MultiplierSignal; openedAt: number; stake?: number; multiplier?: number; direction?: 'UP' | 'DOWN' }>;
+  placeMultiplier: (params: { symbol: string; direction: 'UP' | 'DOWN'; stake: number; multiplier: number; stopLossPrice?: number; takeProfitPrice?: number; signal?: MultiplierSignal }) => Promise<{ ok: boolean; contractId?: string; error?: string }>;
+  updateMultiplier: (params: { contractId: string | number; stopLossUsd?: number; takeProfitUsd?: number }) => Promise<{ ok: boolean; error?: string }>;
+  accumulatorSignals: Map<string, AccumulatorSignal>;
+  accumulatorContracts: Map<string, AccumulatorContractUpdate & { signal?: AccumulatorSignal; openedAt: number }>;
+  placeAccumulator: (params: { symbol: string; stake: number; growthRate: number; takeProfit?: number; signal?: AccumulatorSignal }) => Promise<{ ok: boolean; contractId?: string; error?: string }>;
 }
 
-const Ctx = createContext<ScannerCtx | null>(null);
+const Ctx = createContext<ScannerContextValue | null>(null);
 
 export function ScannerProvider({ children }: { children: React.ReactNode }) {
   const [serverConnected, setServerConnected] = useState(false);
@@ -46,12 +56,22 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
   const [tickCounts, setTickCounts] = useState<Map<string, number>>(new Map());
   const [lastDigits, setLastDigits] = useState<Map<string, number>>(new Map());
   const [recentDigits, setRecentDigits] = useState<Map<string, number[]>>(new Map());
-  const [filters, setFiltersState] = useState<ScannerFilters>({
-    minConfidence: 0.65,
-    strategies: new Set(['MATCHES', 'DIFFERS', 'OVER', 'UNDER']),
+  // Seed filter defaults from persisted preferences. Reads synchronously on
+  // mount via readPrefs() so the very first render already reflects user prefs.
+  const [filters, setFiltersState] = useState<ScannerFilters>(() => {
+    const p = readPrefs();
+    return {
+      minConfidence: p.minConfidence,
+      strategies: new Set(p.selectedStrategies as ScannerFilters['strategies'] extends Set<infer S> ? S[] : never),
+    };
   });
+  const { setPref } = usePreferences();
   const [botStatus, setBotStatus] = useState<BotStatus | null>(null);
   const [tradeHistory, setTradeHistory] = useState<TradeRecord[]>([]);
+  const [multiplierSignals, setMultiplierSignals] = useState<Map<string, MultiplierSignal>>(new Map());
+  const [multiplierContracts, setMultiplierContracts] = useState<Map<string, MultiplierContractUpdate & { signal?: MultiplierSignal; openedAt: number; stake?: number; multiplier?: number; direction?: 'UP' | 'DOWN' }>>(new Map());
+  const [accumulatorSignals, setAccumulatorSignals] = useState<Map<string, AccumulatorSignal>>(new Map());
+  const [accumulatorContracts, setAccumulatorContracts] = useState<Map<string, AccumulatorContractUpdate & { signal?: AccumulatorSignal; openedAt: number }>>(new Map());
 
   const addTradeRecord = useCallback((record: TradeRecord) => {
     setTradeHistory(prev => [record, ...prev].slice(0, MAX_TRADE_HISTORY));
@@ -155,8 +175,9 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
     socket.on('botEvent', (event: BotEvent) => {
       setBotStatus(prev => ({
         running: event.type !== 'stopped' && event.type !== 'error',
+        mode: event.mode ?? prev?.mode ?? 'manual',
         config: prev?.config ?? {
-          stake: 1, maxRuns: 10, stopLoss: 0, takeProfit: 0,
+          mode: 'manual', stake: 1, maxRuns: 10, stopLoss: 0, takeProfit: 0,
           minScore: 0.7, consecutiveLossLimit: 3, strategies: ['MATCHES', 'DIFFERS', 'OVER', 'UNDER'],
         },
         session: event.session,
@@ -193,6 +214,67 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
       });
     });
 
+    socket.on('multiplierSignal', (sig: MultiplierSignal) => {
+      setMultiplierSignals(prev => {
+        const next = new Map(prev);
+        next.set(sig.id, sig);
+        return next;
+      });
+    });
+
+    socket.on('multiplierContractUpdate', (update: MultiplierContractUpdate) => {
+      setMultiplierContracts(prev => {
+        const key = String(update.contractId);
+        const next = new Map(prev);
+        const existing = next.get(key);
+        next.set(key, {
+          ...(existing || { openedAt: Date.now() }),
+          ...update,
+        });
+        // If the contract just settled, drop it from the active list after a short grace
+        if (update.isSold) {
+          setTimeout(() => {
+            setMultiplierContracts(p => {
+              const m = new Map(p);
+              m.delete(key);
+              return m;
+            });
+          }, 5_000);
+        }
+        return next;
+      });
+    });
+
+    socket.on('accumulatorSignal', (sig: AccumulatorSignal) => {
+      setAccumulatorSignals(prev => {
+        const next = new Map(prev);
+        next.set(sig.id, sig);
+        return next;
+      });
+    });
+
+    socket.on('accumulatorContractUpdate', (update: AccumulatorContractUpdate) => {
+      setAccumulatorContracts(prev => {
+        const key = String(update.contractId);
+        const next = new Map(prev);
+        const existing = next.get(key);
+        next.set(key, {
+          ...(existing || { openedAt: Date.now() }),
+          ...update,
+        });
+        if (update.isSold) {
+          setTimeout(() => {
+            setAccumulatorContracts(p => {
+              const m = new Map(p);
+              m.delete(key);
+              return m;
+            });
+          }, 5_000);
+        }
+        return next;
+      });
+    });
+
     return () => {
       socket.off('connect');
       socket.off('disconnect');
@@ -201,9 +283,31 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
       socket.off('tick');
       socket.off('botEvent');
       socket.off('manualTradeResult');
+      socket.off('multiplierSignal');
+      socket.off('multiplierContractUpdate');
+      socket.off('accumulatorSignal');
+      socket.off('accumulatorContractUpdate');
       socket.disconnect();
     };
   }, [addTradeRecord]);
+
+  // Expire stale multiplier + accumulator signals (keep them visible 3 minutes)
+  useEffect(() => {
+    const t = setInterval(() => {
+      const now = Date.now();
+      const sweep = <T extends { timestamp: number }>(m: Map<string, T>) => {
+        const next = new Map(m);
+        let changed = false;
+        for (const [id, sig] of next) {
+          if (now - sig.timestamp > 3 * 60_000) { next.delete(id); changed = true; }
+        }
+        return changed ? next : m;
+      };
+      setMultiplierSignals(prev => sweep(prev));
+      setAccumulatorSignals(prev => sweep(prev));
+    }, 10_000);
+    return () => clearInterval(t);
+  }, []);
 
   const connectDeriv = useCallback(async (token: string) => {
     const res = await fetch(`${SERVER}/api/connect`, {
@@ -214,7 +318,7 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
     if (!res.ok) throw new Error(data.error || 'Connection failed');
     setDerivConnected(true);
     setAccount(data.account);
-    localStorage.setItem('deriv_token', token);
+    // Token is held server-side in memory only — not persisted in localStorage
   }, []);
 
   const disconnectDeriv = useCallback(async () => {
@@ -227,7 +331,6 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
     setRecentDigits(new Map());
     setTickCounts(new Map());
     setBotStatus(null);
-    localStorage.removeItem('deriv_token');
   }, []);
 
   const watchSymbol = useCallback(async (id: string) => {
@@ -255,8 +358,14 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setFilters = useCallback((partial: Partial<ScannerFilters>) => {
-    setFiltersState(prev => ({ ...prev, ...partial }));
-  }, []);
+    setFiltersState(prev => {
+      const next = { ...prev, ...partial };
+      // Persist filter changes so they survive across sessions
+      if (partial.minConfidence != null) setPref('minConfidence', next.minConfidence);
+      if (partial.strategies)            setPref('selectedStrategies', [...next.strategies]);
+      return next;
+    });
+  }, [setPref]);
 
   const startBot = useCallback(async (config: BotConfig) => {
     const res = await fetch(`${SERVER}/api/bot/start`, {
@@ -266,7 +375,7 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to start bot');
     setBotStatus({
-      running: true, config,
+      running: true, mode: config.mode, config,
       session: data.status?.session ?? { runs: 0, wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0, winRate: 0 },
     });
   }, []);
@@ -289,24 +398,93 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  useEffect(() => {
-    const saved = localStorage.getItem('deriv_token');
-    if (saved && serverConnected && !derivConnected) {
-      connectDeriv(saved).catch(() => localStorage.removeItem('deriv_token'));
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serverConnected]);
-
-  // Restore AI key on mount
-  useEffect(() => {
-    const key = localStorage.getItem('bm25-ai-key');
-    if (key && serverConnected) {
-      fetch(`${SERVER}/api/ai-key`, {
+  const updateMultiplier = useCallback(async (
+    params: { contractId: string | number; stopLossUsd?: number; takeProfitUsd?: number },
+  ) => {
+    try {
+      const res = await fetch(`${SERVER}/api/multiplier/update`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key }),
-      }).catch(() => {});
+        body: JSON.stringify(params),
+      });
+      const data = await res.json();
+      return { ok: !!data.ok, error: data.error };
+    } catch {
+      return { ok: false, error: 'Network error' };
     }
-  }, [serverConnected]);
+  }, []);
+
+  const placeAccumulator = useCallback(async (
+    params: { symbol: string; stake: number; growthRate: number; takeProfit?: number; signal?: AccumulatorSignal },
+  ) => {
+    try {
+      const res = await fetch(`${SERVER}/api/place-accumulator`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: params.symbol,
+          stake: params.stake,
+          growthRate: params.growthRate,
+          takeProfit: params.takeProfit,
+        }),
+      });
+      const data = await res.json();
+      if (data.ok && data.contractId) {
+        setAccumulatorContracts(prev => {
+          const next = new Map(prev);
+          next.set(String(data.contractId), {
+            contractId: data.contractId,
+            openedAt: Date.now(),
+            signal: params.signal,
+            profit: 0,
+          });
+          return next;
+        });
+      }
+      return data;
+    } catch {
+      return { ok: false, error: 'Network error' };
+    }
+  }, []);
+
+  const placeMultiplier = useCallback(async (
+    params: { symbol: string; direction: 'UP' | 'DOWN'; stake: number; multiplier: number; stopLossPrice?: number; takeProfitPrice?: number; signal?: MultiplierSignal },
+  ) => {
+    try {
+      const res = await fetch(`${SERVER}/api/place-multiplier`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: params.symbol,
+          direction: params.direction,
+          stake: params.stake,
+          multiplier: params.multiplier,
+          stopLossPrice: params.stopLossPrice,
+          takeProfitPrice: params.takeProfitPrice,
+        }),
+      });
+      const data = await res.json();
+      // Seed the active-contracts map so the UI reflects the open position immediately
+      if (data.ok && data.contractId) {
+        setMultiplierContracts(prev => {
+          const next = new Map(prev);
+          next.set(String(data.contractId), {
+            contractId: data.contractId,
+            openedAt: Date.now(),
+            signal: params.signal,
+            profit: 0,
+            stake: params.stake,
+            multiplier: params.multiplier,
+            direction: params.direction,
+          });
+          return next;
+        });
+      }
+      return data;
+    } catch {
+      return { ok: false, error: 'Network error' };
+    }
+  }, []);
+
+  // No localStorage restore — derivStatus socket event from the server
+  // carries the current authorization state on every (re)connect.
 
   return (
     <Ctx.Provider value={{
@@ -317,6 +495,8 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
       filters, setFilters,
       botStatus, startBot, stopBot,
       tradeHistory, manualTrade,
+      multiplierSignals, multiplierContracts, placeMultiplier, updateMultiplier,
+      accumulatorSignals, accumulatorContracts, placeAccumulator,
     }}>
       {children}
     </Ctx.Provider>
