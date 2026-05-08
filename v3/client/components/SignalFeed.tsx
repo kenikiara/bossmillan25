@@ -6,9 +6,10 @@ import SignalCard from './SignalCard';
 import type { Signal } from '@/lib/types';
 import Link from 'next/link';
 
-const STRATEGIES: Signal['strategy'][] = ['MATCHES', 'DIFFERS', 'OVER', 'UNDER'];
+const STRATEGIES: Signal['strategy'][] = ['MATCHES', 'DIFFERS', 'OVER', 'UNDER', 'EVEN', 'ODD'];
 const STRATEGY_COLOR: Record<Signal['strategy'], string> = {
   MATCHES: '#00d68f', DIFFERS: '#8b5cf6', OVER: '#00c8ff', UNDER: '#ff4757',
+  EVEN: '#f59e0b', ODD: '#ec4899',
 };
 
 export default function SignalFeed() {

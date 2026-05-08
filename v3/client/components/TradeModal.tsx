@@ -8,9 +8,11 @@ interface Props { signal: Signal; onClose: () => void; }
 
 const CONTRACT: Record<Signal['strategy'], string> = {
   MATCHES: 'DIGITMATCH', DIFFERS: 'DIGITDIFF', OVER: 'DIGITOVER', UNDER: 'DIGITUNDER',
+  EVEN: 'DIGITEVEN', ODD: 'DIGITODD',
 };
 const STRATEGY_COLOR: Record<Signal['strategy'], string> = {
   MATCHES: '#00d68f', DIFFERS: '#8b5cf6', OVER: '#00c8ff', UNDER: '#ff4757',
+  EVEN: '#f59e0b', ODD: '#ec4899',
 };
 
 export default function TradeModal({ signal, onClose }: Props) {
@@ -23,7 +25,9 @@ export default function TradeModal({ signal, onClose }: Props) {
     signal.strategy === 'MATCHES' ? `Digit ${signal.digit}` :
     signal.strategy === 'DIFFERS' ? `Not ${signal.digit}` :
     signal.strategy === 'OVER'    ? `Over ${signal.barrier}` :
-                                    `Under ${(signal.barrier ?? 0) + 1}`;
+    signal.strategy === 'UNDER'   ? `Under ${(signal.barrier ?? 0) + 1}` :
+    signal.strategy === 'EVEN'    ? 'Even digit' :
+                                    'Odd digit';
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };

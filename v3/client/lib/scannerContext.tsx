@@ -8,6 +8,7 @@ import type {
   BotConfig, BotStatus, BotEvent, TradeRecord, ManualTradeResult,
   MultiplierSignal, MultiplierContractUpdate,
   AccumulatorSignal, AccumulatorContractUpdate,
+  EvenOddStat, EOBotEvent, EOBotSession,
 } from './types';
 
 const SERVER = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3001';
@@ -18,6 +19,7 @@ export interface ScannerContextValue {
   serverConnected: boolean;
   derivConnected: boolean;
   account: DerivAccount | null;
+  currentTrade: BotTrade | null;
   connectDeriv: (token: string) => Promise<void>;
   disconnectDeriv: () => Promise<void>;
   watchedSymbols: Set<string>;
@@ -27,6 +29,7 @@ export interface ScannerContextValue {
   lhfSignals: Map<string, LHFSignal>;
   tickCounts: Map<string, number>;
   lastDigits: Map<string, number>;
+  lastQuotes: Map<string, number>;
   recentDigits: Map<string, number[]>;
   filters: ScannerFilters;
   setFilters: (f: Partial<ScannerFilters>) => void;
@@ -42,6 +45,10 @@ export interface ScannerContextValue {
   accumulatorSignals: Map<string, AccumulatorSignal>;
   accumulatorContracts: Map<string, AccumulatorContractUpdate & { signal?: AccumulatorSignal; openedAt: number }>;
   placeAccumulator: (params: { symbol: string; stake: number; growthRate: number; takeProfit?: number; signal?: AccumulatorSignal }) => Promise<{ ok: boolean; contractId?: string; error?: string }>;
+  evenOddStats: Map<string, EvenOddStat>;
+  eoBotStatus: { running: boolean; session: EOBotSession } | null;
+  startEOBot: (stake: number) => Promise<void>;
+  stopEOBot: () => Promise<void>;
 }
 
 const Ctx = createContext<ScannerContextValue | null>(null);
@@ -55,6 +62,7 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
   const [lhfSignals, setLhfSignals] = useState<Map<string, LHFSignal>>(new Map());
   const [tickCounts, setTickCounts] = useState<Map<string, number>>(new Map());
   const [lastDigits, setLastDigits] = useState<Map<string, number>>(new Map());
+  const [lastQuotes, setLastQuotes] = useState<Map<string, number>>(new Map());
   const [recentDigits, setRecentDigits] = useState<Map<string, number[]>>(new Map());
   // Seed filter defaults from persisted preferences. Reads synchronously on
   // mount via readPrefs() so the very first render already reflects user prefs.
@@ -72,6 +80,9 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
   const [multiplierContracts, setMultiplierContracts] = useState<Map<string, MultiplierContractUpdate & { signal?: MultiplierSignal; openedAt: number; stake?: number; multiplier?: number; direction?: 'UP' | 'DOWN' }>>(new Map());
   const [accumulatorSignals, setAccumulatorSignals] = useState<Map<string, AccumulatorSignal>>(new Map());
   const [accumulatorContracts, setAccumulatorContracts] = useState<Map<string, AccumulatorContractUpdate & { signal?: AccumulatorSignal; openedAt: number }>>(new Map());
+  const [evenOddStats, setEvenOddStats] = useState<Map<string, EvenOddStat>>(new Map());
+  const [eoBotStatus, setEoBotStatus] = useState<{ running: boolean; session: EOBotSession } | null>(null);
+  const [currentTrade, setCurrentTrade] = useState<BotTrade | null>(null);
 
   const addTradeRecord = useCallback((record: TradeRecord) => {
     setTradeHistory(prev => [record, ...prev].slice(0, MAX_TRADE_HISTORY));
@@ -119,10 +130,12 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
       setWatchedSymbols(new Set(syms));
     });
 
-    socket.on('tick', ({ symbol, tick, signals: incoming, outcomes, lhf, tickCount }: TickEvent) => {
+    socket.on('tick', ({ symbol, tick, signals: incoming, outcomes, lhf, tickCount, evenOddStats: eoStats }: TickEvent & { evenOddStats?: EvenOddStat }) => {
       const now = Date.now();
 
+      if (eoStats) setEvenOddStats(p => new Map(p).set(symbol, eoStats));
       setLastDigits(p => new Map(p).set(symbol, tick.digit));
+      setLastQuotes(p => new Map(p).set(symbol, tick.quote));
       setTickCounts(p => new Map(p).set(symbol, tickCount));
       setRecentDigits(p => {
         const arr = [...(p.get(symbol) ?? []), tick.digit].slice(-30);
@@ -172,6 +185,10 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
+    socket.on('balanceUpdate', ({ balance, loginid }: { balance: number; loginid: string }) => {
+      setAccount(prev => prev && prev.loginid === loginid ? { ...prev, balance } : prev);
+    });
+
     socket.on('botEvent', (event: BotEvent) => {
       setBotStatus(prev => ({
         running: event.type !== 'stopped' && event.type !== 'error',
@@ -182,6 +199,12 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
         },
         session: event.session,
       }));
+
+      if (event.type === 'trade_placed' && event.trade) {
+        setCurrentTrade(event.trade);
+      } else if (event.type === 'trade_result' || event.type === 'stopped' || event.type === 'error') {
+        setCurrentTrade(null);
+      }
 
       if (event.type === 'trade_result' && event.trade && event.trade.status !== 'pending') {
         addTradeRecord({
@@ -197,6 +220,10 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
           source: 'bot',
         });
       }
+    });
+
+    socket.on('eoBotEvent', (event: EOBotEvent) => {
+      setEoBotStatus({ running: event.running, session: event.session });
     });
 
     socket.on('manualTradeResult', (result: ManualTradeResult) => {
@@ -281,7 +308,9 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
       socket.off('derivStatus');
       socket.off('watchState');
       socket.off('tick');
+      socket.off('balanceUpdate');
       socket.off('botEvent');
+      socket.off('eoBotEvent');
       socket.off('manualTradeResult');
       socket.off('multiplierSignal');
       socket.off('multiplierContractUpdate');
@@ -383,6 +412,21 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
   const stopBot = useCallback(async () => {
     await fetch(`${SERVER}/api/bot/stop`, { method: 'POST' });
     setBotStatus(prev => prev ? { ...prev, running: false } : null);
+  }, []);
+
+  const startEOBot = useCallback(async (stake: number) => {
+    const res = await fetch(`${SERVER}/api/eo-bot/start`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stake }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to start EO bot');
+    setEoBotStatus({ running: true, session: data.status?.session ?? { trades: 0, wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0 } });
+  }, []);
+
+  const stopEOBot = useCallback(async () => {
+    await fetch(`${SERVER}/api/eo-bot/stop`, { method: 'POST' });
+    setEoBotStatus(prev => prev ? { ...prev, running: false } : null);
   }, []);
 
   const manualTrade = useCallback(async (params: { symbol: string; strategy: string; digit?: number; barrier?: number; stake: number; duration?: number }) => {
@@ -488,15 +532,16 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <Ctx.Provider value={{
-      serverConnected, derivConnected, account,
+      serverConnected, derivConnected, account, currentTrade,
       connectDeriv, disconnectDeriv,
       watchedSymbols, watchSymbol, unwatchSymbol,
-      signals, lhfSignals, tickCounts, lastDigits, recentDigits,
+      signals, lhfSignals, tickCounts, lastDigits, lastQuotes, recentDigits,
       filters, setFilters,
       botStatus, startBot, stopBot,
       tradeHistory, manualTrade,
       multiplierSignals, multiplierContracts, placeMultiplier, updateMultiplier,
       accumulatorSignals, accumulatorContracts, placeAccumulator,
+      evenOddStats, eoBotStatus, startEOBot, stopEOBot,
     }}>
       {children}
     </Ctx.Provider>

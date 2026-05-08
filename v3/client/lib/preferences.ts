@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 
 const STORAGE_KEY = 'bm25-prefs-v1';
 
-export type DashboardTab = 'signals' | 'multipliers' | 'accumulators' | 'copy' | 'profitability';
+export type DashboardTab = 'signals' | 'multipliers' | 'accumulators' | 'copy' | 'profitability' | 'evenodd' | 'smartanalyzer';
 export type PlanMode = 'manual' | 'planA' | 'planB';
 
 export interface Preferences {

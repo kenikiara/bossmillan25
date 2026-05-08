@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import CalibrationChart from '@/components/CalibrationChart';
 import Header from '@/components/Header';
+import { useScanner } from '@/lib/scannerContext';
 
 const SERVER = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3001';
 
@@ -61,18 +62,35 @@ export default function HistoryPage() {
   const [trades, setTrades] = useState<Trade[]>([]);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const { tradeHistory } = useScanner();
 
-  useEffect(() => {
-    fetch(`${SERVER}/api/trades`)
-      .then(r => r.json())
-      .then(d => {
-        setTrades((d.trades ?? []).sort((a: Trade, b: Trade) => b.timestamp - a.timestamp));
-        setMetrics(d.metrics ?? null);
-      })
-      .catch(() => setError('Could not load trade history — is the server running?'))
-      .finally(() => setLoading(false));
+  const fetchTrades = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    else setRefreshing(true);
+    try {
+      const d = await fetch(`${SERVER}/api/trades`).then(r => r.json());
+      setTrades((d.trades ?? []).sort((a: Trade, b: Trade) => b.timestamp - a.timestamp));
+      setMetrics(d.metrics ?? null);
+      setError('');
+    } catch {
+      setError('Could not load trade history — is the server running?');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, []);
+
+  // Initial load
+  useEffect(() => { fetchTrades(); }, [fetchTrades]);
+
+  // Refetch every time a new trade settles (tradeHistory is updated in scannerContext on trade_result)
+  const tradeHistoryLen = tradeHistory.length;
+  useEffect(() => {
+    if (tradeHistoryLen > 0) fetchTrades(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tradeHistoryLen]);
 
   const settled = trades.filter(t => t.status === 'won' || t.status === 'lost');
 
@@ -81,9 +99,18 @@ export default function HistoryPage() {
       <Header />
       <div className="flex flex-1 flex-col overflow-y-auto">
         <div className="mx-auto w-full max-w-5xl px-4 sm:px-6 py-8 sm:py-10">
-        <div className="mb-8">
-          <h1 className="mb-1 text-2xl font-bold text-white">Trade History</h1>
-          <p className="text-sm text-white/40">Log of all executed trades and performance metrics.</p>
+        <div className="mb-8 flex items-start justify-between gap-4">
+          <div>
+            <h1 className="mb-1 text-2xl font-bold text-white">Trade History</h1>
+            <p className="text-sm text-white/40">Log of all executed trades and performance metrics.</p>
+          </div>
+          <button
+            onClick={() => fetchTrades(true)}
+            disabled={refreshing}
+            className="shrink-0 rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-white/60 transition hover:bg-white/10 disabled:opacity-40"
+          >
+            {refreshing ? 'Refreshing…' : '↺ Refresh'}
+          </button>
         </div>
 
         {error && (

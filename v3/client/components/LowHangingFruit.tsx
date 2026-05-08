@@ -12,6 +12,8 @@ const STRATEGY_META = {
   DIFFERS: { color: '#8b5cf6', label: 'DIFFERS' },
   OVER:    { color: '#00c8ff', label: 'OVER'    },
   UNDER:   { color: '#ff4757', label: 'UNDER'   },
+  EVEN:    { color: '#f59e0b', label: 'EVEN'    },
+  ODD:     { color: '#ec4899', label: 'ODD'     },
 };
 
 function CountdownRing({ seconds, total }: { seconds: number; total: number }) {

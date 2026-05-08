@@ -7,7 +7,7 @@ export interface BreakdownItem {
 export interface Signal {
   id: string;
   symbol: string;
-  strategy: 'MATCHES' | 'DIFFERS' | 'OVER' | 'UNDER';
+  strategy: 'MATCHES' | 'DIFFERS' | 'OVER' | 'UNDER' | 'EVEN' | 'ODD';
   digit?: number;
   barrier?: number;
   confidence: number;
@@ -28,7 +28,7 @@ export interface SignalOutcome {
 export interface LHFSignal {
   id: string;
   symbol: string;
-  strategy: 'MATCHES' | 'DIFFERS' | 'OVER' | 'UNDER';
+  strategy: 'MATCHES' | 'DIFFERS' | 'OVER' | 'UNDER' | 'EVEN' | 'ODD';
   digit?: number;
   barrier?: number;
   title: string;
@@ -98,6 +98,8 @@ export interface BotTrade {
   barrier?: number;
   stake: number;
   signalScore: number;
+  calibratedWinRate?: number | null;
+  mode?: string;
   timestamp: number;
   status: 'pending' | 'won' | 'lost';
   profit?: number;
@@ -113,6 +115,7 @@ export interface BotSession {
   winRate: number;
   startingBankroll?: number;
   dailyLoss?: number;
+  dailyPnl?: number;
   cooldownUntil?: number;
   activeTrades?: number;
 }
@@ -204,6 +207,46 @@ export interface AccumulatorContractUpdate {
   tickCount?: number;
   profit?: number;
   isSold?: boolean | number;
+}
+
+export interface EvenOddStat {
+  symbol: string;
+  evenPct: number;
+  oddPct: number;
+  dominating: 'EVEN' | 'ODD' | null;
+  strength: number;
+  trending: boolean;
+  trendDelta: number;
+  baseline: number;
+  consecutiveOpposite: number;
+  ready: boolean;
+  lastDigit: number;
+  sampleSize: number;
+  tickCount: number;
+}
+
+export interface EOBotSession {
+  trades: number;
+  wins: number;
+  losses: number;
+  pnl: number;
+  consecutiveLosses: number;
+}
+
+export interface EOBotEvent {
+  type: 'started' | 'stopped' | 'trade_placed' | 'trade_result';
+  running: boolean;
+  session: EOBotSession;
+  reason?: string;
+  trade?: {
+    id: string;
+    symbol: string;
+    strategy: 'EVEN' | 'ODD';
+    stake: number;
+    timestamp: number;
+    status: 'pending' | 'won' | 'lost' | 'inconclusive';
+    profit: number | null;
+  };
 }
 
 export interface ManualTradeResult {

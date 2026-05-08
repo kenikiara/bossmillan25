@@ -96,6 +96,12 @@ class AnalysisEngine {
     const under = this._scoreOverUnder(digits, 4, 'UNDER');
     if (under.confidence >= 0.65) raw.push({ id: `${symbol}-UNDER-4`, symbol, strategy: 'UNDER', barrier: 4, ...under, timestamp: Date.now() });
 
+    // Even / Odd
+    const even = this._scoreEvenOdd(digits, 'EVEN');
+    if (even.confidence >= 0.65) raw.push({ id: `${symbol}-EVEN`, symbol, strategy: 'EVEN', ...even, timestamp: Date.now() });
+    const odd = this._scoreEvenOdd(digits, 'ODD');
+    if (odd.confidence >= 0.65) raw.push({ id: `${symbol}-ODD`, symbol, strategy: 'ODD', ...odd, timestamp: Date.now() });
+
     // Stability gate: only emit if last emit was >15s ago
     const now = Date.now();
     return raw.filter((s) => {
@@ -255,6 +261,67 @@ class AnalysisEngine {
       });
     }
 
+    // === EVEN/ODD: parity bias ===
+    const last50e  = digits.slice(-50);
+    const last100e = digits.slice(-100);
+    const last10e  = digits.slice(-10);
+
+    const evenRate50  = last50e.length  ? last50e.filter(d => d % 2 === 0).length / last50e.length   : 0.5;
+    const evenRate100 = last100e.length ? last100e.filter(d => d % 2 === 0).length / last100e.length : 0.5;
+    const evenRate10  = last10e.length  ? last10e.filter(d => d % 2 === 0).length / last10e.length   : 0.5;
+
+    if (evenRate50 > 0.62) {
+      const score = Math.min((evenRate50 - 0.5) * 5, 1.0);
+      const momentum = evenRate10 > 0.65;
+      candidates.push({
+        id: `${symbol}-LHF-EVEN`,
+        symbol,
+        strategy: 'EVEN',
+        score: momentum ? Math.min(score + 0.1, 1) : score,
+        title: evenRate50 > 0.70 ? 'Strong EVEN bias' : 'EVEN parity bias',
+        simpleReason: `${Math.round(evenRate50*100)}% of last 50 digits were even (0,2,4,6,8 vs expected 50%).${momentum ? ` Last 10 ticks: ${Math.round(evenRate10*100)}% even — momentum confirmed!` : ''}`,
+        statsLine: `Last 50: ${Math.round(evenRate50*100)}% even • Last 100: ${Math.round(evenRate100*100)}% even${momentum ? ' • Momentum' : ''}`,
+        steps: [
+          `Open Deriv.com → Trader`,
+          `Select instrument: ${_friendlyName(symbol)}`,
+          `Trade type: Digits → Even/Odd`,
+          `Prediction: Even (digit ends in 0, 2, 4, 6 or 8)`,
+          `Duration: 1 tick`,
+          `Enter stake amount`,
+          `Click BUY`,
+        ],
+        duration: 1,
+        timestamp: now,
+      });
+    }
+
+    if (evenRate50 < 0.38) {
+      const oddRate50  = 1 - evenRate50;
+      const oddRate100 = 1 - evenRate100;
+      const score = Math.min((0.5 - evenRate50) * 5, 1.0);
+      const momentum = evenRate10 < 0.35;
+      candidates.push({
+        id: `${symbol}-LHF-ODD`,
+        symbol,
+        strategy: 'ODD',
+        score: momentum ? Math.min(score + 0.1, 1) : score,
+        title: oddRate50 > 0.70 ? 'Strong ODD bias' : 'ODD parity bias',
+        simpleReason: `${Math.round(oddRate50*100)}% of last 50 digits were odd (1,3,5,7,9 vs expected 50%).${momentum ? ` Last 10 ticks: ${Math.round((1-evenRate10)*100)}% odd — momentum confirmed!` : ''}`,
+        statsLine: `Last 50: ${Math.round(oddRate50*100)}% odd • Last 100: ${Math.round(oddRate100*100)}% odd${momentum ? ' • Momentum' : ''}`,
+        steps: [
+          `Open Deriv.com → Trader`,
+          `Select instrument: ${_friendlyName(symbol)}`,
+          `Trade type: Digits → Even/Odd`,
+          `Prediction: Odd (digit ends in 1, 3, 5, 7 or 9)`,
+          `Duration: 1 tick`,
+          `Enter stake amount`,
+          `Click BUY`,
+        ],
+        duration: 1,
+        timestamp: now,
+      });
+    }
+
     return candidates
       .sort((a, b) => b.score - a.score)
       .slice(0, 3);
@@ -285,6 +352,8 @@ class AnalysisEngine {
         else if (p.strategy === 'DIFFERS') won = digit !== p.digit;
         else if (p.strategy === 'OVER')    won = digit > (p.barrier ?? 4);
         else if (p.strategy === 'UNDER')   won = digit <= (p.barrier ?? 4);
+        else if (p.strategy === 'EVEN')    won = digit % 2 === 0;
+        else if (p.strategy === 'ODD')     won = digit % 2 !== 0;
         resolved.push({ signalId: p.signalId, won, actualDigit: digit });
       } else {
         remaining.push(p);
@@ -401,6 +470,40 @@ class AnalysisEngine {
     };
   }
 
+  _scoreEvenOdd(digits, direction) {
+    if (digits.length < 50) return { confidence: 0 };
+
+    const w50  = digits.slice(-50);
+    const w500 = digits.slice(-Math.min(500, digits.length));
+
+    const evenRate50  = w50.filter(d => d % 2 === 0).length / 50;
+    const evenRate500 = w500.filter(d => d % 2 === 0).length / w500.length;
+    const targetRate50 = direction === 'EVEN' ? evenRate50 : 1 - evenRate50;
+    const targetRate500 = direction === 'EVEN' ? evenRate500 : 1 - evenRate500;
+    const momentum = targetRate50 - targetRate500;
+
+    const deviation = Math.max(targetRate50 - 0.5, 0);
+    if (deviation < 0.08) return { confidence: 0 };
+
+    const deviationScore = Math.min(deviation / 0.15, 1);
+    const ms = Math.min(Math.max(momentum, 0) / 0.10, 1);
+    const confidence = 0.65 * deviationScore + 0.35 * ms;
+
+    const pct50  = Math.round(targetRate50  * 100);
+    const pct500 = Math.round(targetRate500 * 100);
+
+    return {
+      confidence,
+      recommendedTicks: 5,
+      suggestedEntry: 'Next tick',
+      breakdown: {
+        rate50:   { value: `${pct50}%`,  score: deviationScore,       label: `Last 50 ${direction.toLowerCase()} rate` },
+        rate500:  { value: `${pct500}%`, score: deviationScore * 0.5, label: `Last 500 ${direction.toLowerCase()} rate` },
+        momentum: { value: momentum >= 0 ? `+${(momentum*100).toFixed(1)}%` : `${(momentum*100).toFixed(1)}%`, score: ms, label: 'Momentum' },
+      },
+    };
+  }
+
   _transitionProb(digits, fromDigit, toDigit) {
     const counts = {};
     for (let i = 0; i < digits.length - 1; i++) {
@@ -425,6 +528,53 @@ class AnalysisEngine {
   }
 
   getBuffer(symbol) { return this.buffers[symbol] || null; }
+
+  getEvenOddStats(symbol) {
+    const buffer = this.buffers[symbol];
+    if (!buffer || buffer.size < 30) return null;
+
+    const digits   = buffer.digits;
+    const last100  = digits.slice(-Math.min(100, digits.length));
+    const last20   = digits.slice(-Math.min(20,  digits.length));
+    const last200  = digits.slice(-Math.min(200, digits.length));
+
+    const evenRate100 = last100.filter(d => d % 2 === 0).length / last100.length;
+    const evenRate20  = last20.filter(d  => d % 2 === 0).length / last20.length;
+    const evenRate200 = last200.filter(d => d % 2 === 0).length / last200.length;
+
+    const dominating = evenRate100 >= 0.55 ? 'EVEN' : evenRate100 <= 0.45 ? 'ODD' : null;
+
+    const dominantRate100 = dominating === 'EVEN' ? evenRate100 : dominating === 'ODD' ? 1 - evenRate100 : 0.5;
+    const dominantRate20  = dominating === 'EVEN' ? evenRate20  : dominating === 'ODD' ? 1 - evenRate20  : 0.5;
+    const trendDelta  = dominantRate20 - dominantRate100;
+    const trending    = trendDelta > 0.05;
+
+    // Consecutive digits of the non-dominating side from the tail
+    let consecutiveOpposite = 0;
+    if (dominating) {
+      for (let i = digits.length - 1; i >= 0; i--) {
+        const isEven    = digits[i] % 2 === 0;
+        const isOpp     = dominating === 'EVEN' ? !isEven : isEven;
+        if (isOpp) consecutiveOpposite++;
+        else break;
+      }
+    }
+
+    return {
+      symbol,
+      evenPct:  +((evenRate100 * 100).toFixed(1)),
+      oddPct:   +((( 1 - evenRate100) * 100).toFixed(1)),
+      dominating,
+      strength:  +(dominantRate100 * 100).toFixed(1),
+      trending,
+      trendDelta: +(trendDelta * 100).toFixed(1),
+      baseline:  +(evenRate200 * 100).toFixed(1),  // longer-window reference
+      consecutiveOpposite,
+      ready:  !!dominating && consecutiveOpposite >= 3,
+      lastDigit: digits[digits.length - 1],
+      sampleSize: last100.length,
+    };
+  }
 }
 
 function _friendlyName(symbol) {

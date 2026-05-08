@@ -5,9 +5,10 @@ import { useScanner } from '@/lib/scannerContext';
 import { usePreferences } from '@/lib/preferences';
 import type { BotConfig } from '@/lib/types';
 
-const ALL_STRATEGIES = ['MATCHES', 'DIFFERS', 'OVER', 'UNDER'] as const;
+const ALL_STRATEGIES = ['MATCHES', 'DIFFERS', 'OVER', 'UNDER', 'EVEN', 'ODD'] as const;
 const STRATEGY_COLOR: Record<string, string> = {
   MATCHES: '#00d68f', DIFFERS: '#8b5cf6', OVER: '#00c8ff', UNDER: '#ff4757',
+  EVEN: '#f59e0b', ODD: '#ec4899',
 };
 
 const MODE_INFO = {
@@ -24,7 +25,7 @@ const DEFAULT_CONFIG: BotConfig = {
   takeProfit: 10,
   minScore: 0.70,
   consecutiveLossLimit: 3,
-  strategies: ['MATCHES', 'DIFFERS', 'OVER', 'UNDER'],
+  strategies: ['MATCHES', 'DIFFERS', 'OVER', 'UNDER', 'EVEN', 'ODD'],
 };
 
 function Stat({ label, value, color = '#fff' }: { label: string; value: string; color?: string }) {
@@ -37,7 +38,7 @@ function Stat({ label, value, color = '#fff' }: { label: string; value: string; 
 }
 
 export default function BotControls() {
-  const { botStatus, startBot, stopBot, derivConnected } = useScanner();
+  const { botStatus, startBot, stopBot, derivConnected, tradeHistory, account, currentTrade } = useScanner();
   const { prefs, setPref } = usePreferences();
   const [config, setConfig] = useState<BotConfig>(DEFAULT_CONFIG);
   const [showConfig, setShowConfig] = useState(false);
@@ -86,6 +87,216 @@ export default function BotControls() {
     ? Math.ceil((session.cooldownUntil - Date.now()) / 60_000)
     : 0;
 
+  // ── Running state: full P&L panel ────────────────────────────────
+  if (running) {
+    const s = session ?? { runs: 0, wins: 0, losses: 0, pnl: 0, consecutiveLosses: 0, winRate: 0, activeTrades: 0 };
+    const recentBotTrades = tradeHistory.filter(t => t.source === 'bot').slice(0, 10);
+    const pnlColor  = s.pnl >= 0 ? '#00d68f' : '#ff4757';
+    const pnlGlow   = s.pnl >= 0 ? 'rgba(0,214,143,0.35)' : 'rgba(255,71,87,0.35)';
+    const stopLoss  = config.stopLoss  || 0;
+    const takeProfit = config.takeProfit || 0;
+    const rangeTotal = stopLoss + takeProfit || 10;
+    const pnlBarPct  = Math.max(0, Math.min(100, ((s.pnl + stopLoss) / rangeTotal) * 100));
+
+    return (
+      <div style={{
+        background: 'var(--surface)', borderBottom: '1px solid var(--border)',
+        padding: '10px 16px', flexShrink: 0,
+      }}>
+        {/* ── Row 1: status + account + stop button ── */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <div style={{
+              width: 8, height: 8, borderRadius: '50%',
+              background: modeInfo.color,
+              boxShadow: `0 0 8px ${modeInfo.color}`,
+              animation: 'pulse-ring 1.5s ease-out infinite',
+            }} />
+            <span style={{ fontSize: 11, fontWeight: 800, color: modeInfo.color, letterSpacing: '0.06em' }}>
+              {modeInfo.label.toUpperCase()} BOT RUNNING
+            </span>
+          </div>
+
+          {account && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                {account.loginid}
+              </span>
+              <span style={{
+                fontSize: 11, fontWeight: 700, color: '#00c8ff',
+                background: 'rgba(0,200,255,0.08)', border: '1px solid rgba(0,200,255,0.2)',
+                borderRadius: 4, padding: '1px 7px', fontFamily: 'monospace',
+              }}>
+                {account.balance.toFixed(2)} {account.currency}
+              </span>
+            </div>
+          )}
+
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
+            {cooldownRemaining > 0 && (
+              <span style={{ fontSize: 10, fontWeight: 700, color: '#00c8ff', background: 'rgba(0,200,255,0.1)', border: '1px solid rgba(0,200,255,0.25)', borderRadius: 4, padding: '2px 7px' }}>
+                ⏸ Cooldown {cooldownRemaining}m
+              </span>
+            )}
+            {!cooldownRemaining && s.consecutiveLosses >= 2 && (
+              <span style={{ fontSize: 10, fontWeight: 700, color: '#ffaa00', background: 'rgba(255,170,0,0.1)', border: '1px solid rgba(255,170,0,0.25)', borderRadius: 4, padding: '2px 7px' }}>
+                ⚠ {s.consecutiveLosses} losses in a row
+              </span>
+            )}
+            <button
+              onClick={() => stopBot()}
+              style={{
+                padding: '5px 14px', background: 'rgba(255,71,87,0.12)',
+                border: '1px solid rgba(255,71,87,0.4)', borderRadius: 6,
+                cursor: 'pointer', fontSize: 11, fontWeight: 800, color: '#ff4757',
+              }}
+            >
+              ⏹ Stop Bot
+            </button>
+          </div>
+        </div>
+
+        {/* ── Live trade reasoning ── */}
+        {currentTrade && (
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10,
+            padding: '6px 10px', borderRadius: 6,
+            background: 'rgba(245,158,11,0.07)', border: '1px solid rgba(245,158,11,0.25)',
+          }}>
+            <div style={{
+              width: 6, height: 6, borderRadius: '50%', background: '#f59e0b', flexShrink: 0,
+              boxShadow: '0 0 6px rgba(245,158,11,0.8)', animation: 'pulse-ring 1s ease-out infinite',
+            }} />
+            <span style={{ fontSize: 10, fontWeight: 800, color: '#f59e0b', letterSpacing: '0.06em' }}>LIVE</span>
+            <span style={{ fontSize: 10, color: '#fff', fontFamily: 'monospace', fontWeight: 700 }}>
+              {currentTrade.strategy}
+              {currentTrade.digit != null ? ` · digit ${currentTrade.digit}` : ''}
+              {(currentTrade.barrier != null && currentTrade.digit == null) ? ` · barrier ${currentTrade.barrier}` : ''}
+            </span>
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+              ${currentTrade.stake.toFixed(2)} stake
+            </span>
+            {currentTrade.calibratedWinRate != null && (
+              <span style={{
+                fontSize: 10, fontWeight: 700, fontFamily: 'monospace',
+                color: currentTrade.calibratedWinRate >= 0.65 ? '#00d68f' : currentTrade.calibratedWinRate >= 0.55 ? '#ffaa00' : '#aaa',
+              }}>
+                {Math.round(currentTrade.calibratedWinRate * 100)}% win rate
+              </span>
+            )}
+            {currentTrade.signalScore > 0 && (
+              <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                · signal {Math.round(currentTrade.signalScore * 100)}%
+              </span>
+            )}
+            <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+              {currentTrade.symbol}
+            </span>
+          </div>
+        )}
+
+        {/* ── Row 2: stats + P&L ── */}
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 20 }}>
+
+          {/* Stat blocks */}
+          <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexShrink: 0 }}>
+            <Stat label="Runs"  value={`${s.runs}/${config.maxRuns || '∞'}`} />
+            <div style={{ textAlign: 'center' }}>
+              <div style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 3 }}>W / L</div>
+              <div style={{ fontSize: 13, fontWeight: 800, fontFamily: 'monospace', color: s.wins >= s.losses ? '#00d68f' : '#ff4757', marginBottom: 3 }}>
+                {s.wins} / {s.losses}
+              </div>
+              {/* W/L split bar */}
+              <div style={{ display: 'flex', height: 3, borderRadius: 2, overflow: 'hidden', width: 48 }}>
+                <div style={{ flex: Math.max(s.wins, 0.5), background: '#00d68f', transition: 'flex 0.5s' }} />
+                <div style={{ flex: Math.max(s.losses, 0.5), background: '#ff4757', transition: 'flex 0.5s' }} />
+              </div>
+            </div>
+            <Stat label="Win%" value={`${s.winRate ?? 0}%`} color={(s.winRate ?? 0) >= 60 ? '#00d68f' : (s.winRate ?? 0) >= 50 ? '#ffaa00' : '#ff4757'} />
+            {s.dailyLoss !== undefined && s.startingBankroll && s.startingBankroll > 0 && (
+              <Stat label="Daily%" value={`${(s.dailyLoss / s.startingBankroll * 100).toFixed(1)}%`} color={s.dailyLoss / s.startingBankroll > 0.04 ? '#ff4757' : '#ffaa00'} />
+            )}
+          </div>
+
+          {/* P&L + progress bar */}
+          <div style={{ flex: 1, minWidth: 160 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 2 }}>
+              <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Session</span>
+              <span style={{
+                fontSize: 20, fontWeight: 900, fontFamily: 'monospace', color: pnlColor,
+                textShadow: `0 0 12px ${pnlGlow}`,
+              }}>
+                {s.pnl >= 0 ? '+' : ''}{s.pnl.toFixed(2)}
+              </span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'monospace' }}>{account?.currency ?? ''}</span>
+            </div>
+            {s.dailyPnl !== undefined && (
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 5, marginBottom: 5 }}>
+                <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Today</span>
+                <span style={{
+                  fontSize: 13, fontWeight: 800, fontFamily: 'monospace',
+                  color: s.dailyPnl >= 0 ? '#00d68f' : '#ff4757',
+                }}>
+                  {s.dailyPnl >= 0 ? '+' : ''}{s.dailyPnl.toFixed(2)}
+                </span>
+                <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: 'monospace' }}>{account?.currency ?? ''}</span>
+              </div>
+            )}
+
+
+            {/* P&L progress bar between stop loss and take profit */}
+            {(stopLoss > 0 || takeProfit > 0) && (
+              <div>
+                <div style={{ position: 'relative', height: 6, background: 'var(--surface-2)', borderRadius: 3, overflow: 'hidden', marginBottom: 3 }}>
+                  <div style={{
+                    position: 'absolute', left: 0, top: 0, height: '100%',
+                    width: `${pnlBarPct}%`,
+                    background: s.pnl >= 0
+                      ? `linear-gradient(90deg, #444 ${(stopLoss/rangeTotal*100).toFixed(0)}%, #00d68f 100%)`
+                      : `linear-gradient(90deg, #ff4757 0%, #444 ${(stopLoss/rangeTotal*100).toFixed(0)}%)`,
+                    borderRadius: 3, transition: 'width 0.5s ease',
+                  }} />
+                  {/* Zero marker */}
+                  <div style={{
+                    position: 'absolute', top: 0, bottom: 0,
+                    left: `${(stopLoss / rangeTotal * 100).toFixed(0)}%`,
+                    width: 1, background: 'rgba(255,255,255,0.3)',
+                  }} />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                  <span style={{ color: '#ff4757' }}>-{stopLoss}</span>
+                  <span>0</span>
+                  <span style={{ color: '#00d68f' }}>+{takeProfit}</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Recent trade dots */}
+          {recentBotTrades.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+              <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Recent</span>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: 100 }}>
+                {[...recentBotTrades].reverse().map(t => (
+                  <div
+                    key={t.id}
+                    title={`${t.strategy}${t.digit != null ? ` d:${t.digit}` : ''} ${t.won ? '+' : ''}${t.profit.toFixed(2)}`}
+                    style={{
+                      width: 9, height: 9, borderRadius: '50%', flexShrink: 0,
+                      background: t.won ? '#00d68f' : '#ff4757',
+                      boxShadow: t.won ? '0 0 5px rgba(0,214,143,0.7)' : '0 0 5px rgba(255,71,87,0.7)',
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ── Idle state: compact controls ─────────────────────────────────
   return (
     <div style={{
       background: 'var(--surface)', borderBottom: '1px solid var(--border)',
@@ -234,56 +445,22 @@ export default function BotControls() {
         </label>
       )}
 
-      {/* Start/Stop */}
+      {/* Start bot */}
       <button
-        onClick={() => running ? stopBot() : startBot(config)}
+        onClick={() => startBot(config)}
         style={{
           padding: '6px 16px',
-          background: running ? 'rgba(255,71,87,0.12)' : `${modeInfo.color}1e`,
-          border: `1px solid ${running ? '#ff475740' : modeInfo.color + '40'}`,
+          background: `${modeInfo.color}1e`,
+          border: `1px solid ${modeInfo.color}40`,
           borderRadius: 7, cursor: 'pointer',
           fontSize: 11, fontWeight: 800,
-          color: running ? '#ff4757' : modeInfo.color,
-          flexShrink: 0,
+          color: modeInfo.color, flexShrink: 0,
         }}
       >
-        {running ? '⏹ Stop Bot' : `▶ Start ${modeInfo.label}`}
+        ▶ Start {modeInfo.label}
       </button>
-
-      {/* Session stats */}
-      {session && session.runs > 0 && (
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 14, alignItems: 'center' }}>
-          <Stat label="Runs" value={`${session.runs}/${config.maxRuns || '∞'}`} />
-          <Stat label="W/L" value={`${session.wins}/${session.losses}`} color={session.wins >= session.losses ? '#00d68f' : '#ff4757'} />
-          <Stat label="P&L" value={`${session.pnl >= 0 ? '+' : ''}${session.pnl.toFixed(2)}`} color={session.pnl >= 0 ? '#00d68f' : '#ff4757'} />
-          <Stat label="Win%" value={`${session.winRate}%`} color={session.winRate >= 60 ? '#00d68f' : session.winRate >= 50 ? '#ffaa00' : '#ff4757'} />
-          {session.dailyLoss !== undefined && session.startingBankroll && session.startingBankroll > 0 && (
-            <Stat
-              label="Daily loss"
-              value={`${(session.dailyLoss / session.startingBankroll * 100).toFixed(1)}%`}
-              color={session.dailyLoss / session.startingBankroll > 0.04 ? '#ff4757' : '#ffaa00'}
-            />
-          )}
-          {cooldownRemaining > 0 && (
-            <div style={{
-              fontSize: 10, fontWeight: 700, color: '#00c8ff',
-              background: 'rgba(0,200,255,0.1)', border: '1px solid rgba(0,200,255,0.3)',
-              borderRadius: 5, padding: '2px 7px',
-            }}>
-              Cooldown {cooldownRemaining}m
-            </div>
-          )}
-          {!cooldownRemaining && session.consecutiveLosses >= 2 && (
-            <div style={{
-              fontSize: 10, fontWeight: 700, color: '#ffaa00',
-              background: 'rgba(255,170,0,0.1)', border: '1px solid rgba(255,170,0,0.3)',
-              borderRadius: 5, padding: '2px 7px',
-            }}>
-              {session.consecutiveLosses} losses in a row
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }
+
+

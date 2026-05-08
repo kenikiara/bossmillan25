@@ -39,7 +39,7 @@ class AutoTrader {
       takeProfit: 0,
       minScore: 0.70,
       consecutiveLossLimit: 3,
-      strategies: ['MATCHES', 'DIFFERS', 'OVER', 'UNDER'],
+      strategies: ['MATCHES', 'DIFFERS', 'OVER', 'UNDER', 'EVEN', 'ODD'],
     };
     this.session = {
       runs: 0, wins: 0, losses: 0, pnl: 0,
@@ -57,21 +57,26 @@ class AutoTrader {
   start(config) {
     this.config = { ...this.config, ...config };
     if (!Array.isArray(this.config.strategies) || this.config.strategies.length === 0) {
-      this.config.strategies = ['MATCHES', 'DIFFERS', 'OVER', 'UNDER'];
+      this.config.strategies = ['MATCHES', 'DIFFERS', 'OVER', 'UNDER', 'EVEN', 'ODD'];
     }
     this.mode = config.mode || 'manual';
     this.running = true;
     this._activeTrades = 0;
     const balance = this.deriv.accountInfo?.balance ?? 0;
+
+    // Seed today's loss and P&L from persisted trades so plan limits survive restarts
+    const todayStats = this._loadTodayStats();
+
     this.session = {
       runs: 0, wins: 0, losses: 0, pnl: 0,
       consecutiveLosses: 0, trades: [],
       startingBankroll: Number(balance),
-      dailyLoss: 0,
+      dailyLoss: todayStats.dailyLoss,
+      dailyPnl: todayStats.pnl,
       lastTradeAt: 0,
       cooldownUntil: 0,
     };
-    console.log(`[AutoTrader] Started mode=${this.mode}`, JSON.stringify(this.config));
+    console.log(`[AutoTrader] Started mode=${this.mode} dailyLoss=${todayStats.dailyLoss.toFixed(2)} dailyPnl=${todayStats.pnl.toFixed(2)}`);
   }
 
   stop() {
@@ -438,15 +443,39 @@ class AutoTrader {
   }
 
   _summary() {
-    const { runs, wins, losses, pnl, consecutiveLosses, startingBankroll, dailyLoss, cooldownUntil } = this.session;
+    const { runs, wins, losses, pnl, consecutiveLosses, startingBankroll, dailyLoss, dailyPnl, cooldownUntil } = this.session;
     return {
       runs, wins, losses, pnl, consecutiveLosses,
       winRate: runs > 0 ? +(wins / runs * 100).toFixed(1) : 0,
       startingBankroll,
       dailyLoss: +dailyLoss.toFixed(2),
+      dailyPnl: +((dailyPnl ?? 0) + pnl).toFixed(2),
       cooldownUntil: cooldownUntil > Date.now() ? cooldownUntil : 0,
       activeTrades: this._activeTrades,
     };
+  }
+
+  // Read today's settled trades from disk and return { dailyLoss, pnl }
+  _loadTodayStats() {
+    const stats = { dailyLoss: 0, pnl: 0 };
+    try {
+      const date = new Date().toISOString().slice(0, 10);
+      const file = path.join(TRADES_DIR, `${date}.jsonl`);
+      if (!fs.existsSync(file)) return stats;
+      const lines = fs.readFileSync(file, 'utf8').split('\n');
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const t = JSON.parse(line);
+          if (t.status === 'won' || t.status === 'lost') {
+            const profit = t.profit ?? 0;
+            stats.pnl = +(stats.pnl + profit).toFixed(2);
+            if (profit < 0) stats.dailyLoss = +(stats.dailyLoss + Math.abs(profit)).toFixed(2);
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return stats;
   }
 
   _logSignal(entry) {

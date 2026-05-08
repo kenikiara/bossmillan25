@@ -52,6 +52,8 @@ export function buildCommands({ router, scanner, closePalette }: BuildDeps): Com
     { id: 'tab-signals',     label: 'Show Digit Signals',  group: 'Tabs', action: setTab('signals'),       keywords: ['matches','differs','over','under'] },
     { id: 'tab-multipliers',  label: 'Show Multipliers',    group: 'Tabs', action: setTab('multipliers'),  keywords: ['mult','multup','multdown'] },
     { id: 'tab-accumulators', label: 'Show Accumulators',   group: 'Tabs', action: setTab('accumulators'), keywords: ['accu','quiet','range','growth'] },
+    { id: 'tab-evenodd',      label: 'Show Even/Odd Scanner', group: 'Tabs', action: setTab('evenodd'),          keywords: ['even','odd','parity','eo','scanner'] },
+    { id: 'tab-smartanalyzer', label: 'Show Smart Analyzer',  group: 'Tabs', action: setTab('smartanalyzer'),   keywords: ['smart','analyze','signal','provider','terminal','matrix'] },
     { id: 'tab-copy',         label: 'Show Copy Trading',   group: 'Tabs', action: setTab('copy') },
     { id: 'tab-profit',      label: 'Show Profitability',  group: 'Tabs', action: setTab('profitability'), keywords: ['pnl','equity','sharpe'] },
   );

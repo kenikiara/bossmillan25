@@ -16,6 +16,7 @@ const copyStore = require('./utils/copyStore');
 const { getBuffer: getCandleBuffer } = require('./utils/candleBuffer');
 const { MultiplierEngine } = require('./utils/multiplierEngine');
 const { AccumulatorEngine } = require('./utils/accumulatorEngine');
+const EvenOddTrader = require('./utils/evenOddTrader');
 
 const multEngine = new MultiplierEngine();
 const accumEngine = new AccumulatorEngine();
@@ -49,8 +50,20 @@ const watchedSymbols = new Set();
 const autoTrader = new AutoTrader(deriv);
 autoTrader.onUpdate = (event) => {
   io.emit('botEvent', { ...event, mode: autoTrader.mode });
+  if (event.type === 'trade_result' && deriv.authorized) {
+    deriv.getBalance().then(msg => {
+      const bal = msg.balance?.balance;
+      if (bal != null) {
+        if (deriv.accountInfo) deriv.accountInfo.balance = bal;
+        io.emit('balanceUpdate', { balance: bal, loginid: deriv.accountInfo?.loginid });
+      }
+    }).catch(() => {});
+  }
 };
 autoTrader._engineRef = engine;
+
+const eoTrader = new EvenOddTrader(deriv);
+eoTrader.onUpdate = (event) => io.emit('eoBotEvent', event);
 
 // ─── REST ──────────────────────────────────────────────────────────────────────
 
@@ -255,6 +268,7 @@ app.post('/api/watch', (req, res) => {
       const { signals, outcomes, lhf } = engine.processTick(symbol, rawTick);
       const buffer = engine.getBuffer(symbol);
       const tickCount = buffer ? buffer.size : 0;
+      const evenOddStats = engine.getEvenOddStats(symbol);
 
       archiveTick(symbol, rawTick.epoch, rawTick.quote, digit);
 
@@ -262,6 +276,10 @@ app.post('/api/watch', (req, res) => {
 
       if (lhf.length > 0 && autoTrader.running) {
         autoTrader.onLHFSignal(lhf, symbol).catch(err => console.error('[Bot] Error:', err.message));
+      }
+
+      if (eoTrader.running) {
+        eoTrader.onTick(symbol, digit, evenOddStats).catch(err => console.error('[EO] Error:', err.message));
       }
 
       if (now - lastTickEmit >= 900) {
@@ -278,6 +296,7 @@ app.post('/api/watch', (req, res) => {
           symbol,
           tick: { symbol, quote: rawTick.quote, digit, epoch: rawTick.epoch },
           signals: annotate(signals), outcomes, lhf: annotate(lhf), tickCount,
+          evenOddStats,
         });
       }
     });
@@ -299,6 +318,206 @@ app.get('/api/symbols/:symbol/digits', (req, res) => {
   const buffer = engine.getBuffer(req.params.symbol);
   if (!buffer) return res.json({ digits: [], tickCount: 0 });
   res.json({ digits: buffer.digits.slice(-200), tickCount: buffer.size });
+});
+
+// ─── Smart Analyzer ────────────────────────────────────────────────────────────
+// Deep analysis endpoint — uses the full server-side tick buffer (up to 1000
+// ticks) to generate a structured recommendation for the given strategy.
+
+app.get('/api/analyze', (req, res) => {
+  const { symbol, strategy } = req.query;
+  if (!symbol) return res.status(400).json({ error: 'symbol required' });
+
+  const buffer = engine.getBuffer(symbol);
+  if (!buffer || buffer.size < 30)
+    return res.status(422).json({ error: 'Not enough data yet — watch the symbol first.' });
+
+  const digits    = buffer.digits;
+  const last500   = digits.slice(-Math.min(500, digits.length));
+  const last100   = digits.slice(-Math.min(100, digits.length));
+  const last50    = digits.slice(-Math.min(50,  digits.length));
+  const last20    = digits.slice(-Math.min(20,  digits.length));
+  const tickCount = buffer.size;
+  const lastDigit = digits[digits.length - 1];
+
+  // ── Per-digit stats ───────────────────────────────────────────────
+  const freq500   = Array(10).fill(0);
+  const freq100   = Array(10).fill(0);
+  const freq20    = Array(10).fill(0);
+  last500.forEach(d => freq500[d]++);
+  last100.forEach(d => freq100[d]++);
+  last20.forEach(d  => freq20[d]++);
+
+  // Streak (consecutive ticks since last appearance) per digit
+  const streaks = Array(10).fill(0);
+  for (let d = 0; d <= 9; d++) {
+    for (let i = digits.length - 1; i >= 0; i--) {
+      if (digits[i] === d) break;
+      streaks[d]++;
+    }
+  }
+
+  // ── Even/Odd ──────────────────────────────────────────────────────
+  const eoStats = engine.getEvenOddStats(symbol);
+
+  // ── Over/Under (barrier = 4) ──────────────────────────────────────
+  const overRate50  = last50.filter(d => d > 4).length / last50.length;
+  const overRate100 = last100.filter(d => d > 4).length / last100.length;
+  const overRate20  = last20.filter(d => d > 4).length / last20.length;
+
+  // ── Matches recommendation: highest streak (most overdue) ─────────
+  const bestMatchDigit   = streaks.indexOf(Math.max(...streaks));
+  const bestMatchStreak  = streaks[bestMatchDigit];
+  const bestMatchFreq100 = freq100[bestMatchDigit];
+
+  // ── Differs recommendation: hottest digit in last 20 ─────────────
+  const bestDifferDigit  = freq20.indexOf(Math.max(...freq20));
+  const bestDifferCount  = freq20[bestDifferDigit];
+  const bestDifferPct    = +(bestDifferCount / last20.length * 100).toFixed(1);
+
+  // ── Over/Under recommendation ─────────────────────────────────────
+  const overPct  = +(overRate100 * 100).toFixed(1);
+  const underPct = +(100 - overPct).toFixed(1);
+  const ouTrend  = overRate20 - overRate100;
+
+  // ── Rise / Fall (recent tick momentum) ───────────────────────────
+  const recentQuotes = buffer.ticks.slice(-Math.min(30, buffer.ticks.length)).map(t => t.quote);
+  let riseCount = 0, fallCount = 0;
+  for (let i = 1; i < recentQuotes.length; i++) {
+    if (recentQuotes[i] > recentQuotes[i - 1]) riseCount++;
+    else if (recentQuotes[i] < recentQuotes[i - 1]) fallCount++;
+  }
+  const rfTotal    = riseCount + fallCount || 1;
+  const riseRate   = riseCount / rfTotal;
+  const rfDirection = riseRate >= 0.5 ? 'RISE' : 'FALL';
+
+  // ── Over/Under: recommended digit and entry points ────────────────
+  const overFreq  = Array(10).fill(0);
+  const underFreq = Array(10).fill(0);
+  last100.forEach(d => { if (d > 4) overFreq[d]++; else underFreq[d]++; });
+  const bestOverDigit  = [5,6,7,8,9].reduce((a, b) => overFreq[a] >= overFreq[b] ? a : b);
+  const bestUnderDigit = [0,1,2,3,4].reduce((a, b) => underFreq[a] >= underFreq[b] ? a : b);
+  const ouEntryPoints  = last20.slice(-5);
+
+  // ── Win-probability confidence (confidence = estimated win rate) ──
+  //
+  // Each confidence value is the empirical win probability for that trade
+  // on this market right now — not an abstract score.
+
+  // MATCHES: long-run digit frequency + small mean-reversion bonus for streak
+  const matchRate500  = freq500[bestMatchDigit] / Math.min(last500.length, 500);
+  const matchBonus    = Math.min(bestMatchStreak / 40, 0.04); // up to +4% for very overdue
+  const matchWinProb  = +Math.min(Math.max(matchRate500 + matchBonus, 0.08), 0.40).toFixed(3);
+
+  // DIFFERS: win rate = 1 – frequency of the hot digit in last 20
+  const differWinProb = +Math.min(Math.max(1 - bestDifferCount / last20.length, 0.50), 0.97).toFixed(3);
+
+  // EVEN/ODD: win rate IS the dominant side's empirical frequency
+  const eoSide    = !eoStats || eoStats.evenPct >= eoStats.oddPct ? 'EVEN' : 'ODD';
+  const eoWinProb = eoStats ? +(Math.max(eoStats.evenPct, eoStats.oddPct) / 100).toFixed(3) : 0.50;
+
+  // OVER/UNDER: win rate IS the dominant side's empirical frequency
+  const ouSide    = overRate100 >= 0.5 ? 'OVER' : 'UNDER';
+  const ouWinProb = +(Math.max(overRate100, 1 - overRate100)).toFixed(3);
+
+  // RISE/FALL: win rate = directional momentum
+  const rfWinProb = +(Math.max(riseRate, 1 - riseRate)).toFixed(3);
+
+  // ── Recommendation — always returns a strategy, confidence = win prob ──
+  let recommendation;
+  const strat = (strategy || '').toUpperCase();
+
+  if (strat === 'MATCHES_DIFFERS' || !strat) {
+    // Edge score: how far above each trade's own break-even?
+    // MATCHES break-even ~10%, DIFFERS break-even ~90%
+    const matchEdge  = matchWinProb  - 0.10;
+    const differEdge = differWinProb - 0.90;
+    if (matchEdge >= differEdge) {
+      recommendation = {
+        strategy: 'MATCHES', digit: bestMatchDigit, confidence: matchWinProb,
+        reason: `Digit ${bestMatchDigit} absent ${bestMatchStreak} ticks — long-run rate ${(matchRate500 * 100).toFixed(1)}%`,
+      };
+    } else {
+      recommendation = {
+        strategy: 'DIFFERS', digit: bestDifferDigit, confidence: differWinProb,
+        reason: `Digit ${bestDifferDigit} hot: ${bestDifferCount}/${last20.length} recent ticks (${bestDifferPct}%)`,
+      };
+    }
+  } else if (strat === 'EVEN_ODD') {
+    recommendation = {
+      strategy: eoSide, digit: null, confidence: eoWinProb,
+      reason: `${eoSide} appeared ${(eoWinProb * 100).toFixed(1)}% of last ${last100.length} ticks`,
+    };
+  } else if (strat === 'OVER_UNDER') {
+    recommendation = {
+      strategy: ouSide, barrier: 4, confidence: ouWinProb,
+      reason: `${ouSide === 'OVER' ? overPct : underPct}% of last ${last100.length} ticks went ${ouSide.toLowerCase()} barrier 4`,
+    };
+  } else if (strat === 'RISE_FALL') {
+    recommendation = {
+      strategy: rfDirection, confidence: rfWinProb,
+      reason: `${Math.round((rfDirection === 'RISE' ? riseRate : 1 - riseRate) * 100)}% of last 30 price moves were ${rfDirection === 'RISE' ? 'upward' : 'downward'}`,
+    };
+  } else {
+    recommendation = { strategy: 'MATCHES', digit: bestMatchDigit, confidence: matchWinProb, reason: 'Defaulting to MATCHES' };
+  }
+
+  // ── Trend alignment: dominating side is also the trending side ───
+  // When true, the SmartAnalyzer will auto-execute without countdown.
+  let trendAligned = false;
+  if (strat === 'EVEN_ODD' && eoStats) {
+    trendAligned = eoStats.dominating !== null &&
+                   eoStats.trending !== 'NONE' &&
+                   eoStats.dominating === eoStats.trending;
+  } else if (strat === 'OVER_UNDER') {
+    trendAligned = (ouSide === 'OVER'  && ouTrend >  0.03) ||
+                   (ouSide === 'UNDER' && ouTrend < -0.03);
+  } else if (strat === 'RISE_FALL') {
+    trendAligned = rfWinProb >= 0.62;
+  } else if (strat === 'MATCHES_DIFFERS') {
+    // For M&D, trendAligned when the chosen digit has a very long streak (>= 15)
+    trendAligned = recommendation.strategy === 'MATCHES' && bestMatchStreak >= 15;
+  }
+
+  res.json({
+    symbol,
+    strategy: strat || 'MATCHES_DIFFERS',
+    tickCount,
+    lastDigit,
+    latestQuote: buffer.ticks[buffer.ticks.length - 1]?.quote ?? null,
+    trendAligned,
+    digits: {
+      freq100: freq100.map((c, d) => ({ digit: d, count: c, pct: +(c / last100.length * 100).toFixed(1), streak: streaks[d] })),
+      last20: last20,
+    },
+    matches: {
+      bestDigit: bestMatchDigit, streak: bestMatchStreak,
+      freq100: bestMatchFreq100, pct100: +(bestMatchFreq100 / last100.length * 100).toFixed(1),
+      confidence: matchWinProb,
+    },
+    differs: {
+      bestDigit: bestDifferDigit, count20: bestDifferCount, pct20: bestDifferPct,
+      confidence: differWinProb,
+    },
+    evenOdd: eoStats ? {
+      evenPct: eoStats.evenPct, oddPct: eoStats.oddPct,
+      dominating: eoStats.dominating, strength: eoStats.strength,
+      trending: eoStats.trending, consecutiveOpposite: eoStats.consecutiveOpposite,
+      ready: eoStats.ready,
+    } : null,
+    overUnder: {
+      overPct, underPct, trend: +ouTrend.toFixed(3),
+      recommendation: ouSide,
+      recommendedDigit: ouSide === 'OVER' ? bestOverDigit : bestUnderDigit,
+      entryPoints: ouEntryPoints,
+    },
+    riseFall: {
+      direction: rfDirection,
+      riseRate: +riseRate.toFixed(3),
+      confidence: rfWinProb,
+    },
+    recommendation,
+  });
 });
 
 // ─── Manual Trade (Copy Trading) ───────────────────────────────────────────────
@@ -626,6 +845,25 @@ app.post('/api/bot/start', (req, res) => {
 app.post('/api/bot/stop', (_req, res) => {
   autoTrader.stop();
   res.json({ ok: true, status: autoTrader.getStatus() });
+});
+
+// ─── Even/Odd Auto-Trader ──────────────────────────────────────────────────────
+
+app.post('/api/eo-bot/start', (req, res) => {
+  if (!deriv.authorized) return res.status(403).json({ error: 'Not connected to Deriv' });
+  const stake = Number(req.body?.stake) || 1;
+  eoTrader.deriv = deriv;
+  eoTrader.start({ stake });
+  res.json({ ok: true, status: eoTrader.getStatus() });
+});
+
+app.post('/api/eo-bot/stop', (_req, res) => {
+  eoTrader.stop();
+  res.json({ ok: true, status: eoTrader.getStatus() });
+});
+
+app.get('/api/eo-bot/status', (_req, res) => {
+  res.json(eoTrader.getStatus());
 });
 
 // ─── Trade History ─────────────────────────────────────────────────────────────

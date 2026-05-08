@@ -21,6 +21,8 @@ const STRATEGY_COLOR: Record<Signal['strategy'], string> = {
   DIFFERS: '#8b5cf6',
   OVER:    '#00c8ff',
   UNDER:   '#ff4757',
+  EVEN:    '#f59e0b',
+  ODD:     '#ec4899',
 };
 
 export default function SignalCard({ signal }: { signal: Signal }) {
@@ -36,7 +38,9 @@ export default function SignalCard({ signal }: { signal: Signal }) {
     signal.strategy === 'MATCHES' ? `Digit ${signal.digit}` :
     signal.strategy === 'DIFFERS' ? `Not ${signal.digit}` :
     signal.strategy === 'OVER'    ? `Over ${signal.barrier}` :
-                                    `Under ${(signal.barrier ?? 0) + 1}`;
+    signal.strategy === 'UNDER'   ? `Under ${(signal.barrier ?? 0) + 1}` :
+    signal.strategy === 'EVEN'    ? 'Even digit' :
+                                    'Odd digit';
 
   const age = Math.round((Date.now() - signal.timestamp) / 1000);
   const stale = age > 30;

@@ -73,37 +73,43 @@ class DerivClient {
     this.subscriptions.delete(symbol);
   }
 
-  // Place a digit trade directly (buy with parameters)
+  // Place a digit trade directly (buy with parameters).
+  // Deriv's buy API requires `barrier` (not `prediction`) for digit contracts.
   placeTrade({ symbol, strategy, digit, barrier, stake, currency = 'USD', duration = 1 }) {
     const contractTypeMap = {
       MATCHES: 'DIGITMATCH',
       DIFFERS: 'DIGITDIFF',
       OVER:    'DIGITOVER',
       UNDER:   'DIGITUNDER',
+      EVEN:    'DIGITEVEN',
+      ODD:     'DIGITODD',
     };
     const contractType = contractTypeMap[strategy];
     if (!contractType) return Promise.reject(new Error(`Unknown strategy: ${strategy}`));
 
-    let prediction;
-    if (strategy === 'MATCHES' || strategy === 'DIFFERS') prediction = digit;
-    else if (strategy === 'OVER')  prediction = barrier;       // win if digit > barrier
-    else if (strategy === 'UNDER') prediction = barrier + 1;   // win if digit < (barrier+1)
+    const params = {
+      amount:        Number(stake),
+      basis:         'stake',
+      contract_type: contractType,
+      currency:      currency || 'USD',
+      duration:      Number(duration),
+      duration_unit: 't',
+      symbol,
+    };
+
+    // `barrier` is the Deriv API field for digit contracts — NOT `prediction`
+    if (strategy === 'MATCHES' || strategy === 'DIFFERS') {
+      if (digit != null) params.barrier = Number(digit);
+    } else if (strategy === 'OVER') {
+      params.barrier = Number(barrier ?? 4);
+    } else if (strategy === 'UNDER') {
+      // DIGITUNDER barrier=B wins when digit < B, so barrier=5 covers digits 0-4
+      params.barrier = Number(barrier ?? 4) + 1;
+    }
+    // DIGITEVEN / DIGITODD require no barrier
 
     return new Promise((resolve, reject) => {
-      const reqId = this._send({
-        buy: '1',
-        price: stake,
-        parameters: {
-          amount: stake,
-          basis: 'stake',
-          contract_type: contractType,
-          currency,
-          duration,
-          duration_unit: 't',
-          symbol,
-          prediction,
-        },
-      });
+      const reqId = this._send({ buy: 1, price: Number(stake), parameters: params });
       this.pendingRequests.set(reqId, { resolve, reject });
     });
   }
@@ -162,7 +168,7 @@ class DerivClient {
     if (Object.keys(limit_order).length > 0) params.limit_order = limit_order;
 
     return new Promise((resolve, reject) => {
-      const reqId = this._send({ buy: '1', price: stake, parameters: params });
+      const reqId = this._send({ buy: 1, price: Number(stake), parameters: params });
       this.pendingRequests.set(reqId, { resolve, reject });
     });
   }
@@ -185,7 +191,7 @@ class DerivClient {
     if (Object.keys(limit_order).length > 0) params.limit_order = limit_order;
 
     return new Promise((resolve, reject) => {
-      const reqId = this._send({ buy: '1', price: stake, parameters: params });
+      const reqId = this._send({ buy: 1, price: Number(stake), parameters: params });
       this.pendingRequests.set(reqId, { resolve, reject });
     });
   }
@@ -269,6 +275,13 @@ class DerivClient {
   subscribeContract(contractId, callback) {
     this._contractCallbacks.set(String(contractId), callback);
     this._send({ proposal_open_contract: 1, contract_id: contractId, subscribe: 1 });
+  }
+
+  getBalance() {
+    return new Promise((resolve, reject) => {
+      const reqId = this._send({ balance: 1 });
+      this.pendingRequests.set(reqId, { resolve, reject });
+    });
   }
 
   disconnect() {

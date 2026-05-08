@@ -22,10 +22,19 @@
 // archived ticks read back consistently. The dynamic loader overrides these
 // with live values from Deriv whenever a connection is authorized.
 const FALLBACK_PIPS = {
-  R_10: 3, R_25: 3, R_50: 3, R_75: 3, R_100: 3,
-  '1HZ10V': 3, '1HZ25V': 3, '1HZ50V': 3, '1HZ75V': 3, '1HZ100V': 3,
+  // Standard volatility indices — pip 0.001 → 3 decimal places
+  R_10: 3, R_25: 3, R_50: 3, R_75: 3,
+  // R_100 uses pip 0.01 → 2 decimal places (prices ~500-600 range)
+  R_100: 2,
+  // 1s volatility indices use pip 0.01 → 2 decimal places
+  '1HZ10V': 2, '1HZ25V': 2, '1HZ50V': 2, '1HZ75V': 2, '1HZ100V': 2,
+  // Crash/Boom/Jump/Step — pip 0.01 → 2 decimal places
+  CRASH300N: 2, CRASH500: 2, CRASH1000: 2,
+  BOOM300N: 2,  BOOM500: 2,  BOOM1000: 2,
+  JD10: 2, JD25: 2, JD50: 2, JD75: 2, JD100: 2,
+  STPIDX10: 4,
 };
-const DEFAULT_PIP = 3;
+const DEFAULT_PIP = 2;
 
 const pipsCache = {};            // symbol -> number
 const symbolMeta = {};           // symbol -> { displayName, market, submarket, exchangeIsOpen }

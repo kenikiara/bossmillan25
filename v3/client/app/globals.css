@@ -50,6 +50,14 @@ html, body {
   button, a { min-height: 32px; }
 }
 
+.glass {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-radius: 12px;
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);

@@ -3,6 +3,7 @@ import './globals.css';
 import { ScannerProvider } from '@/lib/scannerContext';
 import CommandPalette from '@/components/CommandPalette';
 import SignalAlertsRunner from '@/components/SignalAlertsRunner';
+import TradeNotifications from '@/components/TradeNotifications';
 
 export const metadata: Metadata = {
   title: 'BossMillan25 — Deriv Signal Scanner',
@@ -17,6 +18,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {children}
           <CommandPalette />
           <SignalAlertsRunner />
+          <TradeNotifications />
         </ScannerProvider>
       </body>
     </html>

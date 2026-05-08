@@ -30,6 +30,8 @@ export default function SettingsPage() {
   const [appId, setAppId] = useState('');
   const [appIdMsg, setAppIdMsg] = useState('');
   const [loadingAppId, setLoadingAppId] = useState(false);
+  const [apiToken, setApiToken] = useState('');
+  const [tokenLoading, setTokenLoading] = useState(false);
 
   const refreshHealth = useCallback(async () => {
     if (!serverConnected) return;
@@ -48,6 +50,27 @@ export default function SettingsPage() {
   }, [serverConnected]);
 
   useEffect(() => { refreshHealth(); }, [refreshHealth, derivConnected, account]);
+
+  const handleConnectToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setTokenLoading(true);
+    try {
+      const res = await fetch(`${SERVER}/api/connect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: apiToken.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Authorization failed');
+      setApiToken('');
+      refreshHealth();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to connect');
+    } finally {
+      setTokenLoading(false);
+    }
+  };
 
   const handleConnectOAuth = async () => {
     setError('');
@@ -199,23 +222,52 @@ export default function SettingsPage() {
             </div>
           ) : (
             <div className="space-y-4">
-              <p className="text-sm text-white/40 leading-relaxed">
-                Connect securely via Deriv&apos;s OAuth flow. You authorize on{' '}
-                <span className="font-mono text-cyan-400/80">app.deriv.com</span> and Deriv redirects back here
-                with your account tokens — no password ever touches this app.
-              </p>
-
               {error && <div className="rounded-lg bg-red-500/10 border border-red-500/20 px-4 py-3 text-sm text-red-400">{error}</div>}
 
-              <button onClick={handleConnectOAuth}
-                disabled={loading || !serverConnected}
-                className="w-full rounded-xl bg-cyan-500 py-3 font-semibold text-black hover:bg-cyan-400 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
-                {loading ? 'Redirecting…' : 'Connect with Deriv'}
-              </button>
+              {/* API token login */}
+              <div>
+                <p className="mb-2 text-xs text-white/40 uppercase tracking-wider">API Token</p>
+                <p className="mb-3 text-sm text-white/40 leading-relaxed">
+                  Paste an API token from{' '}
+                  <span className="font-mono text-cyan-400/80">app.deriv.com/account/api-token</span>.
+                  Use a token with <strong className="text-white/60">Read + Trade</strong> scope.
+                </p>
+                <form onSubmit={handleConnectToken} className="flex gap-2">
+                  <input
+                    type="password"
+                    value={apiToken}
+                    onChange={e => setApiToken(e.target.value)}
+                    placeholder="a1-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                    className="flex-1 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-sm text-white placeholder-white/20 focus:border-cyan-500/40 focus:outline-none font-mono"
+                  />
+                  <button
+                    type="submit"
+                    disabled={tokenLoading || !serverConnected || !apiToken.trim()}
+                    className="rounded-xl bg-cyan-500 px-5 py-2.5 font-semibold text-black hover:bg-cyan-400 transition-colors disabled:opacity-40 disabled:cursor-not-allowed text-sm"
+                  >
+                    {tokenLoading ? 'Connecting…' : 'Connect'}
+                  </button>
+                </form>
+              </div>
+
+              {/* OAuth divider — only shown when app is registered */}
+              {health?.appRegistered && (
+                <>
+                  <div className="flex items-center gap-3">
+                    <div className="flex-1 h-px bg-white/10" />
+                    <span className="text-xs text-white/30">or</span>
+                    <div className="flex-1 h-px bg-white/10" />
+                  </div>
+                  <button onClick={handleConnectOAuth}
+                    disabled={loading || !serverConnected}
+                    className="w-full rounded-xl border border-white/10 py-2.5 text-sm font-semibold text-white/70 hover:text-white hover:border-white/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                    {loading ? 'Redirecting…' : 'Connect with Deriv OAuth'}
+                  </button>
+                </>
+              )}
 
               <p className="text-[11px] text-white/30 leading-relaxed">
-                Tokens are stored on your local server only. The first authorized account becomes active automatically;
-                if you authorized real + demo, you can switch between them from this page after connecting.
+                Tokens are stored on your local server only and never sent to any third party.
               </p>
             </div>
           )}

@@ -164,15 +164,32 @@ export default function Header() {
         </div>
 
         {derivConnected && account ? (
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 6,
-            background: 'rgba(0,214,143,0.08)',
-            border: '1px solid rgba(0,214,143,0.2)',
-            borderRadius: 20, padding: '4px 10px',
-          }}>
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--green)', display: 'block' }} />
-            <span style={{ color: 'var(--green)', fontWeight: 600, fontSize: 12 }}>{account.loginid}</span>
-          </div>
+          <Link href="/settings" style={{ textDecoration: 'none' }}>
+            <div style={{
+              display: 'flex', alignItems: 'center', gap: 7,
+              background: 'rgba(0,214,143,0.08)',
+              border: '1px solid rgba(0,214,143,0.2)',
+              borderRadius: 20, padding: '4px 12px',
+              cursor: 'pointer',
+            }}>
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--green)', flexShrink: 0, display: 'block' }} />
+              <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
+                {account.fullname && (
+                  <span style={{ color: '#fff', fontWeight: 600, fontSize: 11 }}>
+                    {account.fullname.split(' ')[0]}
+                  </span>
+                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <span style={{ color: 'var(--green)', fontWeight: 600, fontSize: 11 }}>
+                    {account.currency} {account.balance?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                  {showFullNav && (
+                    <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>· {account.loginid}</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </Link>
         ) : (
           <Link href="/settings" style={{
             background: 'rgba(0,200,255,0.1)',

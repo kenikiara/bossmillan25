@@ -6,12 +6,16 @@ import CopyTrading from './CopyTrading';
 import ProfitabilityChart from './ProfitabilityChart';
 import MultiplierPanel from './MultiplierPanel';
 import AccumulatorPanel from './AccumulatorPanel';
+import EvenOddScanner from './EvenOddScanner';
+import SmartAnalyzer from './SmartAnalyzer';
 import { usePreferences } from '@/lib/preferences';
 
 const TABS = [
   { id: 'signals',       label: '📊 Digit Signals'  },
   { id: 'multipliers',   label: '⚡ Multipliers'    },
   { id: 'accumulators',  label: '🌱 Accumulators'   },
+  { id: 'evenodd',       label: '⚖️ Even/Odd'       },
+  { id: 'smartanalyzer', label: '🧠 Smart Analyzer' },
   { id: 'copy',          label: '📋 Copy Trading'   },
   { id: 'profitability', label: '📈 Profitability'  },
 ] as const;
@@ -79,6 +83,8 @@ export default function CenterPanel() {
         {tab === 'signals'       && <SignalFeed />}
         {tab === 'multipliers'   && <MultiplierPanel />}
         {tab === 'accumulators'  && <AccumulatorPanel />}
+        {tab === 'evenodd'       && <EvenOddScanner />}
+        {tab === 'smartanalyzer' && <SmartAnalyzer />}
         {tab === 'copy'          && <CopyTrading />}
         {tab === 'profitability' && <ProfitabilityChart />}
       </div>
