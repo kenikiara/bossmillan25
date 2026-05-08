@@ -63,7 +63,18 @@ autoTrader.onUpdate = (event) => {
 autoTrader._engineRef = engine;
 
 const eoTrader = new EvenOddTrader(deriv);
-eoTrader.onUpdate = (event) => io.emit('eoBotEvent', event);
+eoTrader.onUpdate = (event) => {
+  io.emit('eoBotEvent', event);
+  if (event.type === 'trade_result' && deriv.authorized) {
+    deriv.getBalance().then(msg => {
+      const bal = msg.balance?.balance;
+      if (bal != null) {
+        if (deriv.accountInfo) deriv.accountInfo.balance = bal;
+        io.emit('balanceUpdate', { balance: bal, loginid: deriv.accountInfo?.loginid });
+      }
+    }).catch(() => {});
+  }
+};
 
 // ─── REST ──────────────────────────────────────────────────────────────────────
 
@@ -90,9 +101,11 @@ app.post('/api/app-id', (req, res) => {
   if (!appId || isNaN(Number(appId))) return res.status(400).json({ error: 'Valid numeric App ID required' });
   currentAppId = String(appId);
   autoTrader.stop();
+  eoTrader.stop();
   deriv.disconnect();
   deriv = new DerivClient(currentAppId);
   autoTrader.deriv = deriv;
+  eoTrader.deriv = deriv;
   watchedSymbols.clear();
   io.emit('derivStatus', { authorized: false, account: null });
   res.json({ ok: true, appId: currentAppId });
@@ -171,9 +184,11 @@ app.post('/api/oauth/switch', async (req, res) => {
 
   try {
     autoTrader.stop();
+    eoTrader.stop();
     deriv.disconnect();
     deriv = new DerivClient(currentAppId);
     autoTrader.deriv = deriv;
+    eoTrader.deriv = deriv;
     watchedSymbols.clear();
     await deriv.connect();
     const result = await deriv.authorize(target.token);

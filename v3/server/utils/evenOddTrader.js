@@ -7,6 +7,10 @@
 //
 // Stop rule: 2 consecutive losses → auto-stop for the session.
 
+const fs   = require('fs');
+const path = require('path');
+const TRADES_DIR = path.join(__dirname, '..', 'data', 'trades');
+
 class EvenOddTrader {
   constructor(derivClient) {
     this.deriv    = derivClient;
@@ -138,12 +142,23 @@ class EvenOddTrader {
         this.session.consecutiveLosses++;
       }
 
+      this._persistTrade(trade);
       this._emit('trade_result', { trade });
 
       if (this.session.consecutiveLosses >= this.config.maxConsecutiveLosses) {
         this.stop('max_consecutive_losses');
       }
     });
+  }
+
+  _persistTrade(trade) {
+    try {
+      const date = new Date().toISOString().slice(0, 10);
+      fs.mkdirSync(TRADES_DIR, { recursive: true });
+      fs.appendFileSync(path.join(TRADES_DIR, `${date}.jsonl`), JSON.stringify({ ...trade, mode: 'eo' }) + '\n');
+    } catch (err) {
+      console.error('[EO Trader] Persist error:', err.message);
+    }
   }
 
   _emit(type, extra = {}) {

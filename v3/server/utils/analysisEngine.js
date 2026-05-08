@@ -568,11 +568,12 @@ class AnalysisEngine {
       strength:  +(dominantRate100 * 100).toFixed(1),
       trending,
       trendDelta: +(trendDelta * 100).toFixed(1),
-      baseline:  +(evenRate200 * 100).toFixed(1),  // longer-window reference
+      baseline:  +(evenRate200 * 100).toFixed(1),
       consecutiveOpposite,
       ready:  !!dominating && consecutiveOpposite >= 3,
       lastDigit: digits[digits.length - 1],
       sampleSize: last100.length,
+      tickCount: buffer.size,
     };
   }
 }

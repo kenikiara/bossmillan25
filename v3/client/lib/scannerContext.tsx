@@ -224,6 +224,18 @@ export function ScannerProvider({ children }: { children: React.ReactNode }) {
 
     socket.on('eoBotEvent', (event: EOBotEvent) => {
       setEoBotStatus({ running: event.running, session: event.session });
+      if (event.type === 'trade_result' && event.trade && event.trade.status !== 'pending') {
+        addTradeRecord({
+          id: event.trade.id,
+          symbol: event.trade.symbol,
+          strategy: event.trade.strategy,
+          stake: event.trade.stake,
+          won: event.trade.status === 'won',
+          profit: event.trade.profit ?? 0,
+          timestamp: event.trade.timestamp,
+          source: 'bot',
+        });
+      }
     });
 
     socket.on('manualTradeResult', (result: ManualTradeResult) => {
