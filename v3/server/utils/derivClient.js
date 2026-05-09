@@ -16,6 +16,7 @@ class DerivClient {
     this.accountInfo = null;
     this._reconnectTimer = null;
     this._reconnecting = false;
+    this.onBalance = null; // (balance: number) => void — called on every balance change
   }
 
   connect() {
@@ -54,12 +55,15 @@ class DerivClient {
     });
   }
 
-  authorize(token) {
+  async authorize(token) {
     this.apiToken = token;
-    return new Promise((resolve, reject) => {
+    const result = await new Promise((resolve, reject) => {
       const reqId = this._send({ authorize: token });
       this.pendingRequests.set(reqId, { resolve, reject });
     });
+    // Subscribe to real-time balance stream so every trade win/loss updates balance instantly
+    this._send({ balance: 1, subscribe: 1 });
+    return result;
   }
 
   subscribe(symbol, callback) {
@@ -277,13 +281,6 @@ class DerivClient {
     this._send({ proposal_open_contract: 1, contract_id: contractId, subscribe: 1 });
   }
 
-  getBalance() {
-    return new Promise((resolve, reject) => {
-      const reqId = this._send({ balance: 1 });
-      this.pendingRequests.set(reqId, { resolve, reject });
-    });
-  }
-
   disconnect() {
     if (this._reconnectTimer) clearTimeout(this._reconnectTimer);
     this._reconnecting = false;
@@ -323,6 +320,14 @@ class DerivClient {
       }
       pending.resolve(msg);
       return;
+    }
+
+    if (msg.msg_type === 'balance' && msg.balance != null) {
+      const bal = msg.balance.balance;
+      if (bal != null) {
+        if (this.accountInfo) this.accountInfo.balance = bal;
+        if (this.onBalance) this.onBalance(bal);
+      }
     }
 
     if (msg.msg_type === 'tick') {

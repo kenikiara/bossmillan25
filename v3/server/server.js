@@ -50,31 +50,23 @@ const watchedSymbols = new Set();
 const autoTrader = new AutoTrader(deriv);
 autoTrader.onUpdate = (event) => {
   io.emit('botEvent', { ...event, mode: autoTrader.mode });
-  if (event.type === 'trade_result' && deriv.authorized) {
-    deriv.getBalance().then(msg => {
-      const bal = msg.balance?.balance;
-      if (bal != null) {
-        if (deriv.accountInfo) deriv.accountInfo.balance = bal;
-        io.emit('balanceUpdate', { balance: bal, loginid: deriv.accountInfo?.loginid });
-      }
-    }).catch(() => {});
-  }
 };
 autoTrader._engineRef = engine;
 
 const eoTrader = new EvenOddTrader(deriv);
 eoTrader.onUpdate = (event) => {
   io.emit('eoBotEvent', event);
-  if (event.type === 'trade_result' && deriv.authorized) {
-    deriv.getBalance().then(msg => {
-      const bal = msg.balance?.balance;
-      if (bal != null) {
-        if (deriv.accountInfo) deriv.accountInfo.balance = bal;
-        io.emit('balanceUpdate', { balance: bal, loginid: deriv.accountInfo?.loginid });
-      }
-    }).catch(() => {});
-  }
 };
+
+// Single balance stream: Deriv pushes a balance message after every trade settles.
+// derivClient.authorize() subscribes to { balance: 1, subscribe: 1 } automatically,
+// so this callback fires in real-time without any per-trade polling.
+function wireBalanceStream(d) {
+  d.onBalance = (balance) => {
+    io.emit('balanceUpdate', { balance, loginid: d.accountInfo?.loginid });
+  };
+}
+wireBalanceStream(deriv);
 
 // ─── REST ──────────────────────────────────────────────────────────────────────
 
@@ -106,6 +98,7 @@ app.post('/api/app-id', (req, res) => {
   deriv = new DerivClient(currentAppId);
   autoTrader.deriv = deriv;
   eoTrader.deriv = deriv;
+  wireBalanceStream(deriv);
   watchedSymbols.clear();
   io.emit('derivStatus', { authorized: false, account: null });
   res.json({ ok: true, appId: currentAppId });
@@ -189,6 +182,7 @@ app.post('/api/oauth/switch', async (req, res) => {
     deriv = new DerivClient(currentAppId);
     autoTrader.deriv = deriv;
     eoTrader.deriv = deriv;
+    wireBalanceStream(deriv);
     watchedSymbols.clear();
     await deriv.connect();
     const result = await deriv.authorize(target.token);
